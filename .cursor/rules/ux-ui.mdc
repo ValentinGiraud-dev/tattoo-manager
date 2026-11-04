@@ -20,7 +20,7 @@ Trois niveaux. Choisis selon l'effet de l'action, pas selon l'écran.
 
 **Dialogue obligatoire pour :**
 
-- lier un produit à une séance (le lien est permanent et consomme du stock) ;
+- valider les produits liés à une séance (les liens sont permanents ; un usage unique consomme du stock, une pièce scellée est ouverte). Les ajouter ou les retirer du brouillon, avant cette validation, ne demande pas de confirmation ;
 - sortir une pièce du stock (terminée, perdue, périmée, renvoyée) ;
 - enregistrer un mouvement de stock manuel (perte, ajustement, retour) ;
 - annuler un mouvement ou un lien ;
@@ -92,7 +92,7 @@ Chaque écran qui charge des données gère les quatre états :
 - La validation React sert le confort ; la validation qui compte est en Rust.
 - Premier champ en focus à l'ouverture. `Entrée` soumet, `Échap` ferme (avec confirmation si modifié).
 - Ne jamais vider le formulaire après une erreur.
-- Dates avec `DateSelector`. Quantités en champ numérique avec bornes.
+- Dates avec `DateSelector` : saisie `JJ/MM/AAAA` ou calendrier. Quantités en champ numérique avec bornes.
 - Libellé au-dessus du champ, aide courte en dessous si besoin. Pas de placeholder à la place d'un libellé.
 - Unités et formats explicites : « Durée après ouverture (mois) ».
 

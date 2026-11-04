@@ -114,6 +114,8 @@ const FIELDS: Record<string, string> = {
   expiration_date: "Péremption",
   single_use: "Usage unique",
   after_opening_months: "Durée après ouverture",
+  content_amount: "Contenance",
+  content_unit: "Unité de contenance",
   product_url: "Lien du produit",
   low_stock_threshold: "Seuil de stock bas",
   low_stock_mode: "Alerte de stock bas",
@@ -310,6 +312,10 @@ function enumLabel(entity: string, field: string, value: string): string | null 
       return MOVEMENT_TITLES[value] ?? null;
     case "outcome":
       return OUTCOME_TITLES[value] ?? null;
+    case "content_unit":
+      return (
+        ({ ML: "ml", CL: "cl", L: "L", G: "g", KG: "kg" } as Record<string, string>)[value] ?? null
+      );
     case "low_stock_mode":
       return value === "EACH" ? "Pour chaque produit" : value === "TOTAL" ? "Au total" : null;
     case "kind":

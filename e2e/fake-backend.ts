@@ -109,6 +109,8 @@ export function installFakeBackend(scenario: Scenario) {
     singleUse: true,
     afterOpeningMonths: null,
     productUrl: null,
+    contentAmount: null as number | null,
+    contentUnit: null as string | null,
     categoryId: null as string | null,
     categoryPath: null as string | null,
     productId: null as string | null,
@@ -283,6 +285,8 @@ export function installFakeBackend(scenario: Scenario) {
     singleUse: boolean;
     afterOpeningMonths: number | null;
     productUrl: string | null;
+    contentAmount?: number | null;
+    contentUnit?: string | null;
     lowStockThreshold?: number | null;
     expiryWarningDays?: number | null;
   };
@@ -447,6 +451,99 @@ export function installFakeBackend(scenario: Scenario) {
     unsigned: [],
     lowStock: { sheets: [], categories: [] },
   };
+  const linkable = [
+    {
+      lotId: "l-needles",
+      unitId: null as string | null,
+      name: "Aiguilles 3RL",
+      lotNumber: "A-9",
+      expirationDate: "2027-12-01",
+      singleUse: true,
+      stock: 20,
+      openedAt: null as string | null,
+      afterOpeningMonths: null as number | null,
+      contentAmount: null as number | null,
+      contentUnit: null as string | null,
+      usefulUntil: "2027-12-01",
+      expired: false,
+      productId: null,
+      categoryId: "cat-needles",
+      categoryPath: "Aiguilles" as string | null,
+      productName: null,
+      productStock: null,
+      alertThreshold: null,
+      lowStock: false,
+    },
+    {
+      lotId: "l-ink",
+      unitId: "u-open" as string | null,
+      name: "Dynamic Noir",
+      lotNumber: "DN-1",
+      expirationDate: "2028-01-01",
+      singleUse: false,
+      stock: 1,
+      openedAt: "2026-10-01" as string | null,
+      afterOpeningMonths: 12,
+      contentAmount: null as number | null,
+      contentUnit: null as string | null,
+      usefulUntil: "2027-10-01",
+      expired: false,
+      productId: null,
+      categoryId: "cat-ink",
+      categoryPath: "Encres" as string | null,
+      productName: null,
+      productStock: null,
+      alertThreshold: null,
+      lowStock: false,
+    },
+    {
+      lotId: "l-ink-sealed",
+      unitId: "u-sealed" as string | null,
+      name: "Dynamic Noir",
+      lotNumber: "DN-2",
+      expirationDate: "2028-06-01",
+      singleUse: false,
+      stock: 1,
+      openedAt: null as string | null,
+      afterOpeningMonths: 12,
+      contentAmount: null as number | null,
+      contentUnit: null as string | null,
+      usefulUntil: "2028-06-01",
+      expired: false,
+      productId: null,
+      categoryId: "cat-ink",
+      categoryPath: "Encres" as string | null,
+      productName: null,
+      productStock: null,
+      alertThreshold: null,
+      lowStock: false,
+    },
+  ];
+  const usages: {
+    id: string;
+    sessionId: string;
+    lotId: string | null;
+    unitId: string | null;
+    lotRef: string;
+    createdAt: string;
+    name: string;
+    lotNumber: string;
+    expirationDate: string;
+    singleUse: boolean;
+    openedAt: string | null;
+    afterOpeningMonths: number | null;
+    contentAmount: number | null;
+    contentUnit: string | null;
+    quantity: number;
+    sessionDate: string;
+    usefulUntil: string;
+    expired: boolean;
+    voidReason: string | null;
+    voidedAt: string | null;
+    lotArchived: boolean;
+    productArchived: boolean;
+  }[] = [];
+
   const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     get_security_status: () => status,
     setup_security: () => {
@@ -602,7 +699,82 @@ export function installFakeBackend(scenario: Scenario) {
       if (readiness === "IMPOSSIBLE") session.status = "CANCELLED";
       return session;
     },
-    list_session_usages: () => [],
+    list_session_usages: () => usages,
+    list_linkable_usages: ({ search }) => {
+      const query = typeof search === "string" ? search.trim().toLowerCase() : "";
+      return linkable.filter((item) => {
+        const taken = usages.some(
+          (usage) =>
+            !usage.voidReason &&
+            (item.singleUse ? usage.lotId === item.lotId : usage.unitId === item.unitId),
+        );
+        if (taken) return false;
+        const blocked = usages.some(
+          (usage) =>
+            usage.voidReason &&
+            (item.singleUse ? usage.lotId === item.lotId : usage.unitId === item.unitId),
+        );
+        if (blocked) return false;
+        if (!query) return true;
+        return (
+          item.name.toLowerCase().includes(query) || item.lotNumber.toLowerCase().includes(query)
+        );
+      });
+    },
+    link_session_usage: ({ input }) => {
+      const link = input as {
+        sessionId: string;
+        lotId: string | null;
+        unitId: string | null;
+        quantity: number | null;
+      };
+      const item = linkable.find((candidate) =>
+        link.unitId ? candidate.unitId === link.unitId : candidate.lotId === link.lotId,
+      );
+      if (!item) return fail("Le lot est introuvable");
+      if (!item.singleUse && !item.openedAt) item.openedAt = TODAY;
+      if (item.singleUse) item.stock -= link.quantity ?? 0;
+      const usage = {
+        id: `su${usages.length + 1}`,
+        sessionId: link.sessionId,
+        lotId: item.singleUse ? item.lotId : null,
+        unitId: item.unitId,
+        lotRef: item.lotId,
+        createdAt: stamp,
+        name: item.name,
+        lotNumber: item.lotNumber,
+        expirationDate: item.expirationDate,
+        singleUse: item.singleUse,
+        openedAt: item.openedAt,
+        afterOpeningMonths: item.afterOpeningMonths,
+        contentAmount: item.contentAmount,
+        contentUnit: item.contentUnit,
+        quantity: item.singleUse ? (link.quantity ?? 0) : 0,
+        sessionDate: TODAY,
+        usefulUntil: item.usefulUntil,
+        expired: item.expired,
+        voidReason: null,
+        voidedAt: null,
+        lotArchived: false,
+        productArchived: false,
+      };
+      usages.push(usage);
+      return usage;
+    },
+    void_session_usage: ({ input }) => {
+      const { usageId, reason } = input as { usageId: string; reason: string };
+      const usage = usages.find((item) => item.id === usageId);
+      if (!usage) return fail("Lien introuvable");
+      if (!reason.trim()) return fail("Le motif d'annulation est obligatoire");
+      usage.voidReason = reason.trim();
+      usage.voidedAt = stamp;
+      if (usage.singleUse) {
+        const item = linkable.find((candidate) => candidate.lotId === usage.lotId);
+        if (item) item.stock += usage.quantity;
+        usage.quantity = 0;
+      }
+      return usage;
+    },
     get_session_paperwork: () => ({
       sessionId: "s1",
       sessionDate: TODAY,
@@ -739,6 +911,9 @@ export function installFakeBackend(scenario: Scenario) {
               categoryId: sheet.categoryId,
               productName: sheet.name,
               productBrand: sheet.brand,
+              afterOpeningMonths: sheet.afterOpeningMonths,
+              contentAmount: sheet.contentAmount ?? null,
+              contentUnit: sheet.contentUnit ?? null,
             }
           : {}),
         id: `l${lots.length + 1}`,
@@ -747,6 +922,30 @@ export function installFakeBackend(scenario: Scenario) {
       };
       lots.push(created);
       tree();
+      if (!created.singleUse && created.stock > 0) {
+        linkable.push({
+          lotId: created.id,
+          unitId: `${created.id}-piece`,
+          name: created.name,
+          lotNumber: created.lotNumber,
+          expirationDate: created.expirationDate,
+          singleUse: false,
+          stock: 1,
+          openedAt: null,
+          afterOpeningMonths: created.afterOpeningMonths,
+          contentAmount: created.contentAmount ?? null,
+          contentUnit: created.contentUnit ?? null,
+          usefulUntil: created.expirationDate,
+          expired: false,
+          productId: created.productId,
+          categoryId: created.categoryId,
+          categoryPath: created.categoryPath,
+          productName: created.productName,
+          productStock: created.stock,
+          alertThreshold: null,
+          lowStock: false,
+        });
+      }
       return created;
     },
     list_lot_sessions: () => [],

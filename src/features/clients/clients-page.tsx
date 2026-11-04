@@ -258,7 +258,7 @@ function ClientEditor({
               disabled={archived}
               defaultValue={client?.birthDate ?? null}
               onChange={() => setDirty(true)}
-              placeholder="Choisir une date de naissance"
+              placeholder="JJ/MM/AAAA, optionnel"
             />
           </div>
           <label className={labelClass}>

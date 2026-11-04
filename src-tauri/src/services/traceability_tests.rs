@@ -3,6 +3,7 @@
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 
+use super::categories::{self, CategoryInput};
 use super::lots::{self, CreateLotInput, UpdateLotInput, LOT_IDENTITY_LOCKED};
 use super::session_usages::{self, LinkSessionInput};
 use super::sessions::{self, SessionInput, SESSION_CLIENT_LOCKED};
@@ -464,4 +465,166 @@ async fn a_client_history_lists_sessions_and_products_including_voided_links() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn linkable_lists_one_unit_per_lot_and_prefers_the_oldest_opened() {
+    let pool = db().await;
+    let category = categories::create_category(
+        &pool,
+        CategoryInput {
+            name: "Encres".into(),
+            parent_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let lot = lots::create_lot(&pool, lot_input("2030-01-01", false))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE lots SET category_id = ? WHERE id = ?")
+        .bind(&category.id)
+        .bind(&lot.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let pieces = units::list_units(&pool, &lot.id).await.unwrap();
+    assert!(pieces.len() >= 3);
+    units::open_unit(&pool, &pieces[1].id, "2026-06-01".into())
+        .await
+        .unwrap();
+    units::open_unit(&pool, &pieces[0].id, "2026-01-02".into())
+        .await
+        .unwrap();
+
+    let linkable = session_usages::list_linkable(&pool, "s1", None)
+        .await
+        .unwrap();
+    let rows: Vec<_> = linkable
+        .iter()
+        .filter(|item| item.lot_id == lot.id)
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].unit_id.as_deref(), Some(pieces[0].id.as_str()));
+    assert_eq!(rows[0].opened_at.as_deref(), Some("2026-01-02"));
+    assert_eq!(rows[0].category_path.as_deref(), Some("Encres"));
+}
+
+#[tokio::test]
+async fn a_linked_lot_leaves_the_picker_until_the_link_is_voided() {
+    let pool = db().await;
+    let lot = lots::create_lot(&pool, lot_input("2030-01-01", false))
+        .await
+        .unwrap();
+    let piece = units::list_units(&pool, &lot.id).await.unwrap()[0].clone();
+    let usage = session_usages::link_session(
+        &pool,
+        LinkSessionInput {
+            session_id: "s1".into(),
+            lot_id: None,
+            unit_id: Some(piece.id.clone()),
+            quantity: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let hidden = session_usages::list_linkable(&pool, "s1", None)
+        .await
+        .unwrap();
+    assert!(hidden.iter().all(|item| item.lot_id != lot.id));
+
+    session_usages::void_usage(&pool, void(&usage.id, "Mauvaise pièce"))
+        .await
+        .unwrap();
+    let again = session_usages::list_linkable(&pool, "s1", None)
+        .await
+        .unwrap();
+    let row = again.iter().find(|item| item.lot_id == lot.id).unwrap();
+    assert_ne!(row.unit_id.as_deref(), Some(piece.id.as_str()));
+    assert!(row.opened_at.is_none());
+}
+
+#[tokio::test]
+async fn linking_a_sealed_piece_opens_it_on_the_session_date() {
+    let pool = db().await;
+    let lot = lots::create_lot(&pool, lot_input("2030-01-01", false))
+        .await
+        .unwrap();
+    let piece = &session_usages::list_linkable(&pool, "s1", None)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|item| item.lot_id == lot.id)
+        .unwrap()
+        .unit_id
+        .clone()
+        .unwrap();
+    assert!(units::list_units(&pool, &lot.id)
+        .await
+        .unwrap()
+        .iter()
+        .find(|unit| unit.id == *piece)
+        .unwrap()
+        .opened_at
+        .is_none());
+
+    session_usages::link_session(
+        &pool,
+        LinkSessionInput {
+            session_id: "s1".into(),
+            lot_id: None,
+            unit_id: Some(piece.clone()),
+            quantity: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let opened = units::list_units(&pool, &lot.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|unit| unit.id == *piece)
+        .unwrap();
+    assert_eq!(opened.opened_at.as_deref(), Some("2026-10-14"));
+}
+
+#[tokio::test]
+async fn linking_a_sealed_piece_to_a_future_session_opens_it_today() {
+    let pool = db().await;
+    sqlx::query("UPDATE sessions SET date = '2099-01-01' WHERE id = 's1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let lot = lots::create_lot(&pool, lot_input("2030-01-01", false))
+        .await
+        .unwrap();
+    let piece = session_usages::list_linkable(&pool, "s1", None)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|item| item.lot_id == lot.id)
+        .unwrap()
+        .unit_id
+        .unwrap();
+    session_usages::link_session(
+        &pool,
+        LinkSessionInput {
+            session_id: "s1".into(),
+            lot_id: None,
+            unit_id: Some(piece.clone()),
+            quantity: None,
+        },
+    )
+    .await
+    .unwrap();
+    let opened = units::list_units(&pool, &lot.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|unit| unit.id == piece)
+        .unwrap();
+    let today = super::expiry::today().format("%Y-%m-%d").to_string();
+    assert_eq!(opened.opened_at.as_deref(), Some(today.as_str()));
 }

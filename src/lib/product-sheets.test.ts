@@ -19,6 +19,8 @@ function lot(id: string, name: string, patch: Partial<LotSummary> = {}): LotSumm
     singleUse: false,
     afterOpeningMonths: 12,
     productUrl: null,
+    contentAmount: null,
+    contentUnit: null,
     categoryId: "inks",
     categoryPath: "Encres",
     productId: null,
@@ -63,6 +65,8 @@ describe("lots à rattacher", () => {
       singleUse: false,
       afterOpeningMonths: 12,
       productUrl: null,
+      contentAmount: null,
+      contentUnit: null,
       lowStockThreshold: null,
       expiryWarningDays: null,
     });

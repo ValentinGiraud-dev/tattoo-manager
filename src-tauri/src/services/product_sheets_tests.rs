@@ -44,6 +44,8 @@ fn sheet(name: &str, brand: Option<&str>, single_use: bool) -> ProductSheetInput
         product_url: None,
         low_stock_threshold: None,
         expiry_warning_days: None,
+        content_amount: None,
+        content_unit: None,
     }
 }
 
@@ -573,6 +575,15 @@ async fn migration_013_leaves_existing_lots_untouched() {
     run(&pool, "014_low_stock.sql").await;
     run(&pool, "015_client_archives.sql").await;
     run(&pool, "016_archives.sql").await;
+    // La contenance (021) est lue par les listes actuelles ; ce schéma s'arrête avant.
+    sqlx::query("ALTER TABLE lots ADD COLUMN content_amount INTEGER")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE lots ADD COLUMN content_unit TEXT")
+        .execute(&pool)
+        .await
+        .unwrap();
     let listed = lots::list_lots(&pool, None, None).await.unwrap();
     let ink = listed.iter().find(|lot| lot.id == "ink").unwrap();
     assert_eq!((ink.stock, ink.opened_count), (2, 1));
@@ -632,6 +643,8 @@ async fn a_sheet_warns_before_expiry_and_keeps_flagging_what_is_already_expired(
         &created.id,
         ProductSheetInput {
             expiry_warning_days: Some(5),
+            content_amount: None,
+            content_unit: None,
             ..sheet("Gants", None, true)
         },
     )
@@ -647,6 +660,8 @@ async fn a_sheet_warns_before_expiry_and_keeps_flagging_what_is_already_expired(
         &created.id,
         ProductSheetInput {
             expiry_warning_days: Some(0),
+            content_amount: None,
+            content_unit: None,
             ..sheet("Gants", None, true)
         },
     )
@@ -663,6 +678,8 @@ async fn a_sheet_warns_before_expiry_and_keeps_flagging_what_is_already_expired(
             &created.id,
             ProductSheetInput {
                 expiry_warning_days: days,
+                content_amount: None,
+                content_unit: None,
                 ..sheet("Gants", None, true)
             },
         )

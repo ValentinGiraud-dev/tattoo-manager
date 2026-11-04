@@ -434,6 +434,8 @@ async fn product_history_filters_one_sheet() {
         product_url: None,
         low_stock_threshold: None,
         expiry_warning_days: None,
+        content_amount: None,
+        content_unit: None,
     };
     let red = product_sheets::create_sheet(&pool, sheet("Encre rouge"), vec![])
         .await

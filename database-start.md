@@ -227,6 +227,8 @@ Lot
 ├── single_use
 ├── after_opening_months
 ├── product_url
+├── content_amount
+├── content_unit
 ├── created_at
 └── updated_at
 
@@ -241,12 +243,16 @@ expiration_date	DATE	Oui	Date de péremption imprimée
 after_opening_months	INTEGER	Non	Mois d'utilisation après ouverture. Interdit si usage unique
 single_use	BOOLEAN	Oui	1 = usage unique, 0 = encre
 product_url	TEXT	Non	Lien vers la fiche du produit
+content_amount	INTEGER	Non	Contenance d'une pièce (1 à 100 000). Avec `content_unit`, usage multiple seulement
+content_unit	TEXT	Non	`ML`, `CL`, `L`, `G` ou `KG`. Vide avec le nombre
 created_at	DATETIME	Oui	Date d'ajout
 updated_at	DATETIME	Oui	Dernière modification
 
 L'identité d'un lot est le couple nom + numéro, sans tenir compte de la casse.
 
-Usage unique : pas de flacon, pas de `opened_at`, pas de `after_opening_months`. La limite utile est `expiration_date`.
+Usage unique : pas de flacon, pas de `opened_at`, pas de `after_opening_months`, pas de contenance. La limite utile est `expiration_date`.
+
+Usage multiple : `content_amount` et `content_unit` sont la copie, prise à la réception, de la contenance de la fiche (« 50 cl », « 30 ml », « 200 g »). Ce n'est pas le stock : les pièces se comptent toujours une à une, et une séance ne retire pas de volume. Changer la fiche ne réécrit pas les lots déjà reçus.
 
 Encre : un flacon par bouteille.
 
@@ -294,13 +300,13 @@ Session #123
     ├── Encre rouge / LOT-456 / flacon scellé
     └── Aiguille 3RL / LOT-789 / 2 pièces
 
-Lier une aiguille consomme la quantité sur le lot. Lier un flacon ne change pas le stock.
+Lier une aiguille consomme la quantité sur le lot. Lier un flacon ne change pas le stock. Le choix propose une ligne par lot : la pièce ouverte la plus ancienne, ou une pièce scellée s'il n'y en a pas d'ouverte. Lier une pièce scellée l'ouvre, à la date de la séance ou aujourd'hui si la séance est à venir.
 
 Cette table constitue la base de la traçabilité. Les liens ne se suppriment pas.
 
 Annulation d'un lien (migration 007)
 
-Un lien saisi par erreur s'annule avec un motif obligatoire. Il reste dans `session_usages` et apparaît barré dans l'historique.
+Un lien saisi par erreur s'annule avec un motif obligatoire. Il reste dans `session_usages`. Sur la séance, il quitte la liste des produits utilisés et reste dans un historique replié.
 
 SessionUsageVoid
 ├── id
@@ -367,6 +373,8 @@ ProductSheet (table product_sheets)
 ├── category_id           rangement ; les lots de la fiche y sont rangés aussi
 ├── single_use            type imposé aux lots de la fiche
 ├── after_opening_months  modèle pour les prochains lots
+├── content_amount        contenance d'une pièce, avec content_unit
+├── content_unit          ML, CL, L, G ou KG
 ├── product_url
 ├── created_at
 └── updated_at
@@ -376,7 +384,7 @@ Lot (ajout)
 
 * Une fiche = ce que l'atelier achète et réachète (« Dynamic Triple Black »). Un lot = une réception (numéro, péremption, pièces).
 * Identité d'une fiche : nom + marque, sans tenir compte de la casse.
-* Un lot reçu avec une fiche prend son nom (« Marque Nom »), son type, sa durée après ouverture, son lien et sa catégorie.
+* Un lot reçu avec une fiche prend son nom (« Marque Nom »), son type, sa durée après ouverture, sa contenance, son lien et sa catégorie.
 * La migration n'ajoute que la table et la colonne : les lots existants restent sans fiche. L'écran Produits les signale et propose de créer leur fiche (avec leurs homonymes) ou d'en choisir une.
 * Rattacher un lot ne change ni son nom, ni son numéro, ni sa péremption : l'identité tracée reste celle enregistrée. Le type du lot doit être celui de la fiche.
 * Le type d'une fiche qui a des lots ne change plus. Une fiche qui a des lots ne se supprime pas : elle s'archive.
@@ -567,6 +575,8 @@ Depuis un client : ses séances, puis les lots et flacons.
 │ single_use       │
 │ after_opening_months │
 │ product_url      │
+│ content_amount   │
+│ content_unit     │
 │ created_at       │
 │ updated_at       │
 └────────┬─────────┘

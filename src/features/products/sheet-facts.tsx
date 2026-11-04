@@ -5,6 +5,7 @@ import { expiryAlertLabel } from "../../lib/expiry-alert";
 import { formatTimestamp } from "../../lib/format";
 import { sheetThresholdLabel } from "../../lib/low-stock";
 import { sheetStockLabel, sheetTypeLabel } from "../../lib/product-sheets";
+import { contentLabel } from "./lot-labels";
 import type { ProductSheet } from "../../stores/products-store";
 import { PencilIcon, TrashIcon } from "./lot-row";
 
@@ -81,6 +82,11 @@ export function SheetFacts({
         <Fact label="Marque">{sheet.brand ?? "—"}</Fact>
         <Fact label="Catégorie">{sheet.categoryPath ?? "—"}</Fact>
         <Fact label="Type">{sheetTypeLabel(sheet)}</Fact>
+        {!sheet.singleUse && (
+          <Fact label="Contenance">
+            {contentLabel(sheet.contentAmount, sheet.contentUnit) ?? "—"}
+          </Fact>
+        )}
         <Fact label="Stock total">{sheetStockLabel(sheet)}</Fact>
         <Fact label="Stock bas">{sheetThresholdLabel(sheet)}</Fact>
         <Fact label="Expiration">{expiryAlertLabel(sheet.expiryWarningDays)}</Fact>

@@ -180,7 +180,7 @@ export default function ProductsPage() {
           const from = view.fromLot && !view.sheet ? { kind: "list" as const } : view.from;
           setView({ kind: "editor", sheet: saved, from });
         }}
-        onOpenLot={(lot) => setView({ kind: "lot", lot, from: view })}
+        onCreateSheet={(lot) => setView({ kind: "editor", fromLot: lot, from: view })}
       />
     );
   }

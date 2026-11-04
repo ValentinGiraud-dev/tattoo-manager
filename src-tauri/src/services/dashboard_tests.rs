@@ -378,6 +378,8 @@ async fn each_sheet_uses_its_own_expiry_warning() {
         product_url: None,
         low_stock_threshold: None,
         expiry_warning_days: days,
+        content_amount: None,
+        content_unit: None,
     };
     let narrow = product_sheets::create_sheet(&pool, sheet("Cartouche", Some(5)), vec![])
         .await
@@ -518,9 +520,27 @@ async fn the_traceability_export_keeps_voided_links() {
     )
     .await
     .unwrap();
-    let ink = lots::create_lot(&pool, lot("Encre", "2026-10-01", false, 1))
-        .await
-        .unwrap();
+    let ink_sheet = product_sheets::create_sheet(
+        &pool,
+        ProductSheetInput {
+            name: "Encre".into(),
+            brand: None,
+            category_id: None,
+            single_use: false,
+            after_opening_months: Some(6),
+            product_url: None,
+            content_amount: Some(50),
+            content_unit: Some("CL".into()),
+            low_stock_threshold: None,
+            expiry_warning_days: None,
+        },
+        vec![],
+    )
+    .await
+    .unwrap();
+    let mut ink_input = lot("Encre", "2026-10-01", false, 1);
+    ink_input.product_id = Some(ink_sheet.id);
+    let ink = lots::create_lot(&pool, ink_input).await.unwrap();
     let piece = &units::list_units(&pool, &ink.id).await.unwrap()[0];
     session_usages::link_session(
         &pool,
@@ -548,10 +568,10 @@ async fn the_traceability_export_keeps_voided_links() {
         .unwrap();
     assert_eq!(csv.rows, 2, "{}", csv.content);
     assert!(csv.content.contains(
-        "2026-10-05;Martin;Léa;Aiguille;L-Aiguille;Usage unique;;2;2030-01-01;Non;\"Mauvais lot; saisi deux fois\""
+        "2026-10-05;Martin;Léa;Aiguille;L-Aiguille;Usage unique;;;2;2030-01-01;Non;\"Mauvais lot; saisi deux fois\""
     ), "{}", csv.content);
-    // Encre périmée le 1er octobre, utilisée le 5 : signalé.
+    // Encre périmée le 1er octobre, utilisée le 5 : ouverte ce jour-là, et signalée.
     assert!(csv
         .content
-        .contains("Encre;L-Encre;Encre (flacon);;;2026-10-01;Oui;"));
+        .contains("Encre;L-Encre;Encre (flacon);50 cl;2026-10-05;;2026-10-01;Oui;"));
 }

@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { PAYMENT_METHOD_LABELS } from "../lib/labels";
 import { centsToInput, parseEuros } from "../lib/money";
 import { todayIso, type PaymentMethod } from "../stores/billing-store";
+import { DateSelector } from "./date-selector";
 import { btnGhost, btnPrimary, fieldClass, labelClass } from "./styles";
 
 const METHODS = Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[];
@@ -41,6 +42,10 @@ export function MoneyForm({
     const cents = parseEuros(amount);
     if (cents === null || cents <= 0) {
       setError("Indique un montant en euros, par exemple 80 ou 80,50");
+      return;
+    }
+    if (date === "") {
+      setError("Indique la date");
       return;
     }
     setSaving(true);
@@ -86,12 +91,12 @@ export function MoneyForm({
         </label>
         <label className={labelClass}>
           Date
-          <input
-            type="date"
-            max={todayIso()}
+          <DateSelector
             value={date}
-            onChange={(event) => setDate(event.target.value)}
-            className={fieldClass}
+            maxDate={todayIso()}
+            minYear={new Date().getFullYear() - 30}
+            maxYear={new Date().getFullYear()}
+            onChange={(value) => setDate(value ?? "")}
           />
         </label>
       </div>

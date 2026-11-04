@@ -20,7 +20,8 @@ import {
 } from "../../stores/products-store";
 import { toast } from "../../stores/toast-store";
 import { CategorySelect } from "./category-select";
-import { emptyToNull } from "./lot-labels";
+import { ContentFields } from "./form-parts";
+import { emptyToNull, parseContent } from "./lot-labels";
 
 function TypeToggle({
   singleUse,
@@ -112,6 +113,8 @@ export function SheetForm({
         singleUse: sheet.singleUse,
         afterOpeningMonths: sheet.afterOpeningMonths,
         productUrl: sheet.productUrl,
+        contentAmount: sheet.contentAmount,
+        contentUnit: sheet.contentUnit,
         lowStockThreshold: sheet.lowStockThreshold,
         expiryWarningDays: sheet.expiryWarningDays,
       }
@@ -124,6 +127,8 @@ export function SheetForm({
           singleUse: true,
           afterOpeningMonths: null,
           productUrl: null,
+          contentAmount: null,
+          contentUnit: null,
           lowStockThreshold: null,
           expiryWarningDays: null,
         };
@@ -132,6 +137,8 @@ export function SheetForm({
   const [categoryId, setCategoryId] = useState(initial.categoryId);
   const [singleUse, setSingleUse] = useState(initial.singleUse);
   const [months, setMonths] = useState(initial.afterOpeningMonths?.toString() ?? "");
+  const [contentAmount, setContentAmount] = useState(initial.contentAmount?.toString() ?? "");
+  const [contentUnit, setContentUnit] = useState(initial.contentUnit ?? "");
   const [productUrl, setProductUrl] = useState(initial.productUrl ?? "");
   const [alert, setAlert] = useState<AlertChoice>(alertChoice(initial.lowStockThreshold));
   const [alertValue, setAlertValue] = useState(
@@ -177,6 +184,8 @@ export function SheetForm({
       categoryId !== initial.categoryId ||
       singleUse !== initial.singleUse ||
       months !== (initial.afterOpeningMonths?.toString() ?? "") ||
+      contentAmount !== (initial.contentAmount?.toString() ?? "") ||
+      contentUnit !== (initial.contentUnit ?? "") ||
       productUrl !== (initial.productUrl ?? "") ||
       alert !== alertChoice(initial.lowStockThreshold) ||
       (alert === "custom" && alertValue !== String(initial.lowStockThreshold ?? "")) ||
@@ -204,6 +213,13 @@ export function SheetForm({
         setError("La durée après ouverture doit être un nombre de mois positif");
         return;
       }
+    }
+    const parsed = singleUse
+      ? { amount: null, unit: null }
+      : parseContent(contentAmount, contentUnit);
+    if (typeof parsed === "string") {
+      setError(parsed);
+      return;
     }
     let lowStockThreshold: number | null = alert === "none" ? 0 : null;
     if (alert === "custom") {
@@ -237,6 +253,8 @@ export function SheetForm({
       singleUse,
       afterOpeningMonths,
       productUrl: emptyToNull(productUrl),
+      contentAmount: parsed.amount,
+      contentUnit: parsed.unit,
       lowStockThreshold,
       expiryWarningDays,
     };
@@ -302,18 +320,26 @@ export function SheetForm({
         <TypeToggle singleUse={singleUse} onChange={setSingleUse} disabled={typeLocked} />
 
         {!singleUse && (
-          <label className={labelClass}>
-            Durée après ouverture (mois)
-            <input
-              type="number"
-              min={1}
-              step={1}
-              value={months}
-              onChange={(event) => setMonths(event.target.value)}
-              placeholder="Ex. 12"
-              className={fieldClass}
+          <>
+            <label className={labelClass}>
+              Durée après ouverture (mois)
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={months}
+                onChange={(event) => setMonths(event.target.value)}
+                placeholder="Ex. 12"
+                className={fieldClass}
+              />
+            </label>
+            <ContentFields
+              amount={contentAmount}
+              unit={contentUnit}
+              onAmount={setContentAmount}
+              onUnit={setContentUnit}
             />
-          </label>
+          </>
         )}
 
         <label className={labelClass}>
@@ -321,8 +347,9 @@ export function SheetForm({
             Lien du produit
             {sheet ? (
               <InfoTip label="Lien du produit">
-                La durée après ouverture et le lien servent aux prochains lots. Les lots déjà reçus
-                gardent les leurs. La catégorie s&apos;applique à tous les lots de la fiche.
+                La durée après ouverture, la contenance et le lien servent aux prochains lots. Les
+                lots déjà reçus gardent les leurs. La catégorie s&apos;applique à tous les lots de
+                la fiche.
               </InfoTip>
             ) : null}
           </span>

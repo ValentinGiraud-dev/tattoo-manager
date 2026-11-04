@@ -1,8 +1,8 @@
 //! Fiches produit : ce que l'atelier achète et réachète (« Dynamic Triple Black »).
 //!
 //! Une fiche porte le nom, la marque, la catégorie, le type (usage unique ou
-//! multiple), la durée après ouverture et le lien du produit. Les lots (numéro,
-//! péremption, pièces) y sont rattachés.
+//! multiple), la durée après ouverture, la contenance et le lien du produit.
+//! Les lots (numéro, péremption, pièces) y sont rattachés.
 //!
 //! Règles :
 //! - identité : nom + marque, sans tenir compte de la casse ;
@@ -10,8 +10,8 @@
 //!   lots ne change plus ;
 //! - rattacher un lot ne touche pas à son identité tracée (nom, numéro, péremption) ;
 //! - la catégorie d'un lot rattaché suit celle de sa fiche ;
-//! - type, durée après ouverture et lien servent de modèle aux nouveaux lots ; les
-//!   lots déjà reçus gardent leurs valeurs ;
+//! - type, durée après ouverture, contenance et lien servent de modèle aux
+//!   nouveaux lots ; les lots déjà reçus gardent leurs valeurs ;
 //! - une fiche qui a encore des lots ne se supprime pas.
 //!
 //! Les lots créés avant les fiches (migration 013) restent sans fiche jusqu'à ce
@@ -58,6 +58,8 @@ pub(crate) struct Template {
     pub brand: Option<String>,
     pub single_use: bool,
     pub after_opening_months: Option<i64>,
+    pub content_amount: Option<i64>,
+    pub content_unit: Option<String>,
     pub product_url: Option<String>,
     pub category_id: Option<String>,
 }
@@ -77,6 +79,12 @@ pub struct ProductSheetInput {
     pub single_use: bool,
     pub after_opening_months: Option<i64>,
     pub product_url: Option<String>,
+    /// Contenance d'une pièce. Avec `content_unit`, ou les deux vides. Usage multiple seulement.
+    #[serde(default)]
+    pub content_amount: Option<i64>,
+    /// `ML`, `CL`, `L`, `G` ou `KG`.
+    #[serde(default)]
+    pub content_unit: Option<String>,
     /// Stock bas : vide = seuil de la catégorie, 0 = pas d'alerte, N = alerte à N ou moins.
     #[serde(default)]
     pub low_stock_threshold: Option<i64>,
@@ -100,6 +108,10 @@ pub struct ProductSheetView {
     pub single_use: bool,
     pub after_opening_months: Option<i64>,
     pub product_url: Option<String>,
+    /// Contenance d'une pièce, dans `content_unit`. Vide : pas d'étiquette.
+    pub content_amount: Option<i64>,
+    /// `ML`, `CL`, `L`, `G` ou `KG`.
+    pub content_unit: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     #[sqlx(skip)]
@@ -136,6 +148,8 @@ struct Normalized {
     name: String,
     brand: Option<String>,
     after_opening_months: Option<i64>,
+    content_amount: Option<i64>,
+    content_unit: Option<String>,
     product_url: Option<String>,
     low_stock_threshold: Option<i64>,
     expiry_warning_days: Option<i64>,
@@ -175,10 +189,17 @@ fn normalize(input: &ProductSheetInput) -> Result<Normalized, LotError> {
         }
         (_, months) => months,
     };
+    let content = lots::normalize_content(
+        input.single_use,
+        input.content_amount,
+        input.content_unit.clone(),
+    )?;
     Ok(Normalized {
         name,
         brand,
         after_opening_months,
+        content_amount: content.as_ref().map(|item| item.amount),
+        content_unit: content.as_ref().map(|item| item.unit.to_string()),
         product_url: sql::clean(input.product_url.clone()),
         low_stock_threshold: low_stock::check_sheet_threshold(input.low_stock_threshold)?,
         expiry_warning_days: dashboard::check_warning_days(input.expiry_warning_days)?,
@@ -190,7 +211,8 @@ pub(crate) async fn template(
     id: &str,
 ) -> Result<Template, LotError> {
     sqlx::query_as::<_, Template>(
-        "SELECT id, name, brand, single_use, after_opening_months, product_url, category_id
+        "SELECT id, name, brand, single_use, after_opening_months, content_amount, content_unit,
+                product_url, category_id
          FROM product_sheets WHERE id = ?",
     )
     .bind(id)
@@ -287,7 +309,8 @@ async fn lot_count(tx: &mut Transaction<'_, Sqlite>, sheet_id: &str) -> Result<i
 }
 
 const SHEET_SELECT: &str = "SELECT id, name, brand, category_id, single_use, after_opening_months,
-        product_url, low_stock_threshold, expiry_warning_days, archived_at, created_at, updated_at
+        product_url, content_amount, content_unit, low_stock_threshold, expiry_warning_days,
+        archived_at, created_at, updated_at
     FROM product_sheets p";
 
 /// Complète les fiches : nom affiché, chemin de catégorie, lots et stock.
@@ -402,8 +425,9 @@ pub async fn create_sheet(
     let id: String = sqlx::query_scalar(&format!(
         "INSERT INTO product_sheets
             (id, name, brand, category_id, single_use, after_opening_months, product_url,
-             low_stock_threshold, expiry_warning_days, created_at, updated_at)
-         VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, {NOW}, {NOW})
+             content_amount, content_unit, low_stock_threshold, expiry_warning_days,
+             created_at, updated_at)
+         VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {NOW}, {NOW})
          RETURNING id"
     ))
     .bind(&normalized.name)
@@ -412,6 +436,8 @@ pub async fn create_sheet(
     .bind(input.single_use)
     .bind(normalized.after_opening_months)
     .bind(&normalized.product_url)
+    .bind(normalized.content_amount)
+    .bind(&normalized.content_unit)
     .bind(normalized.low_stock_threshold)
     .bind(normalized.expiry_warning_days)
     .fetch_one(&mut *tx)
@@ -453,7 +479,8 @@ pub async fn update_sheet(
     sqlx::query(&format!(
         "UPDATE product_sheets
          SET name = ?, brand = ?, category_id = ?, single_use = ?, after_opening_months = ?,
-             product_url = ?, low_stock_threshold = ?, expiry_warning_days = ?, updated_at = {NOW}
+             product_url = ?, content_amount = ?, content_unit = ?,
+             low_stock_threshold = ?, expiry_warning_days = ?, updated_at = {NOW}
          WHERE id = ?"
     ))
     .bind(&normalized.name)
@@ -462,6 +489,8 @@ pub async fn update_sheet(
     .bind(input.single_use)
     .bind(normalized.after_opening_months)
     .bind(&normalized.product_url)
+    .bind(normalized.content_amount)
+    .bind(&normalized.content_unit)
     .bind(normalized.low_stock_threshold)
     .bind(normalized.expiry_warning_days)
     .bind(id)

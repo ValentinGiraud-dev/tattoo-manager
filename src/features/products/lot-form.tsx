@@ -233,7 +233,7 @@ function NewLotForm({
               id="lot-expiration"
               value={expirationDate}
               onChange={setExpirationDate}
-              placeholder="Choisir la date d'expiration"
+              placeholder="JJ/MM/AAAA"
               minYear={currentYear - 5}
               maxYear={currentYear + 20}
               disabled={existing !== null}
@@ -248,7 +248,7 @@ function NewLotForm({
               id="lot-creation"
               value={creationDate}
               onChange={setCreationDate}
-              placeholder="Optionnel"
+              placeholder="JJ/MM/AAAA, optionnel"
               minYear={currentYear - 20}
               maxYear={currentYear + 1}
               disabled={existing !== null}

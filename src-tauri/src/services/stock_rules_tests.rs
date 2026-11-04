@@ -4,7 +4,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 
 use super::error::LotError;
-use super::lots::{self, CreateLotInput};
+use super::lots::{self, CreateLotInput, UpdateLotInput};
+use super::product_sheets::{self, ProductSheetInput};
 use super::session_usages::{self, LinkSessionInput};
 use super::stock::{self, MovementType, RecordMovementInput};
 use super::units;
@@ -266,10 +267,15 @@ async fn a_lot_of_ink_creates_bottles_and_a_session_does_not_consume_one() {
     .unwrap();
     let lot = lots::get_lot(&db.pool, &lot.id).await.unwrap();
     assert_eq!(lot.stock, 6);
-
-    units::open_unit(&db.pool, &bottles[0].id, "2026-10-01".into())
+    assert_eq!(lot.opened_count, 1);
+    let linked = units::list_units(&db.pool, &lot.id)
         .await
+        .unwrap()
+        .into_iter()
+        .find(|unit| unit.id == bottles[0].id)
         .unwrap();
+    assert_eq!(linked.opened_at.as_deref(), Some("2026-10-14"));
+
     units::exit_unit(&db.pool, &bottles[0].id, "CONSUMPTION")
         .await
         .unwrap();
@@ -340,6 +346,175 @@ async fn undoing_a_session_consumption_restores_the_counted_quantity() {
     assert_eq!(links[0].quantity, 0);
 }
 
+fn edit_of(lot: &lots::LotSummary) -> UpdateLotInput {
+    UpdateLotInput {
+        name: lot.name.clone(),
+        lot_number: lot.lot_number.clone(),
+        creation_date: lot.creation_date.clone(),
+        expiration_date: lot.expiration_date.clone(),
+        after_opening_months: lot.after_opening_months,
+        product_url: lot.product_url.clone(),
+        category_id: lot.category_id.clone(),
+    }
+}
+
+fn content_sheet(
+    name: &str,
+    single_use: bool,
+    amount: Option<i64>,
+    unit: Option<&str>,
+) -> ProductSheetInput {
+    ProductSheetInput {
+        name: name.into(),
+        brand: None,
+        category_id: None,
+        single_use,
+        after_opening_months: if single_use { None } else { Some(6) },
+        product_url: None,
+        content_amount: amount,
+        content_unit: unit.map(Into::into),
+        low_stock_threshold: None,
+        expiry_warning_days: None,
+    }
+}
+
+#[tokio::test]
+async fn multi_use_content_is_copied_from_the_sheet() {
+    let db = migrated().await;
+    let created = product_sheets::create_sheet(
+        &db.pool,
+        content_sheet("Encre noire", false, Some(50), Some("cl")),
+        vec![],
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.content_amount, Some(50));
+    assert_eq!(created.content_unit.as_deref(), Some("CL"));
+
+    let mut input = ink(6);
+    input.product_id = Some(created.id.clone());
+    let lot = lots::create_lot(&db.pool, input).await.unwrap();
+    assert_eq!(lot.content_amount, Some(50));
+    assert_eq!(lot.content_unit.as_deref(), Some("CL"));
+    assert_eq!(lot.stock, 6);
+
+    let mut restock = ink(2);
+    restock.product_id = Some(created.id.clone());
+    let again = lots::create_lot(&db.pool, restock).await.unwrap();
+    assert_eq!(again.id, lot.id);
+    assert_eq!(again.stock, 8);
+    assert_eq!(again.content_amount, Some(50));
+
+    product_sheets::update_sheet(
+        &db.pool,
+        &created.id,
+        content_sheet("Encre noire", false, Some(100), Some("CL")),
+    )
+    .await
+    .unwrap();
+    let kept = lots::get_lot(&db.pool, &lot.id).await.unwrap();
+    assert_eq!(kept.content_amount, Some(50));
+    assert_eq!(kept.stock, 8);
+
+    let mut next = ink(1);
+    next.lot_number = "E-2".into();
+    next.product_id = Some(created.id);
+    let next = lots::create_lot(&db.pool, next).await.unwrap();
+    assert_eq!(next.content_amount, Some(100));
+    assert_eq!(next.content_unit.as_deref(), Some("CL"));
+
+    let mut plain = ink(1);
+    plain.name = "Encre libre".into();
+    plain.lot_number = "E-3".into();
+    let plain = lots::create_lot(&db.pool, plain).await.unwrap();
+    assert_eq!(plain.content_amount, None);
+    assert_eq!(plain.content_unit, None);
+
+    for (amount, unit, message) in [
+        (
+            Some(30),
+            None,
+            "Indique la contenance et son unité, ou laisse les deux vides",
+        ),
+        (
+            None,
+            Some("ML"),
+            "Indique la contenance et son unité, ou laisse les deux vides",
+        ),
+        (
+            Some(0),
+            Some("ML"),
+            "La contenance doit être un nombre entre 1 et 100 000",
+        ),
+        (
+            Some(30),
+            Some("OZ"),
+            "Choisis une unité : ml, cl, L, g ou kg",
+        ),
+    ] {
+        let error = product_sheets::create_sheet(
+            &db.pool,
+            content_sheet("Refus", false, amount, unit),
+            vec![],
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), message);
+    }
+
+    let error = product_sheets::create_sheet(
+        &db.pool,
+        content_sheet("Aiguille", true, Some(50), Some("ML")),
+        vec![],
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.to_string(), "Un usage unique n'a pas de contenance");
+}
+
+#[tokio::test]
+async fn a_used_lot_keeps_the_content_copied_at_reception() {
+    let db = migrated().await;
+    seed_session(&db.pool).await;
+    let created = product_sheets::create_sheet(
+        &db.pool,
+        content_sheet("Encre noire", false, Some(50), Some("CL")),
+        vec![],
+    )
+    .await
+    .unwrap();
+    let mut input = ink(2);
+    input.product_id = Some(created.id.clone());
+    let lot = lots::create_lot(&db.pool, input).await.unwrap();
+    let piece = &units::list_units(&db.pool, &lot.id).await.unwrap()[0];
+    session_usages::link_session(
+        &db.pool,
+        LinkSessionInput {
+            session_id: "s1".into(),
+            lot_id: None,
+            unit_id: Some(piece.id.clone()),
+            quantity: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    product_sheets::update_sheet(
+        &db.pool,
+        &created.id,
+        content_sheet("Encre noire", false, Some(100), Some("CL")),
+    )
+    .await
+    .unwrap();
+    let saved = lots::update_lot(&db.pool, &lot.id, edit_of(&lot))
+        .await
+        .unwrap();
+    assert_eq!(saved.content_amount, Some(50));
+    assert_eq!(saved.content_unit.as_deref(), Some("CL"));
+    assert_eq!(saved.stock, 2);
+    assert_eq!(saved.session_count, 1);
+}
+
 #[tokio::test]
 async fn adding_quantity_reuses_the_same_lot() {
     let db = migrated().await;
@@ -397,6 +572,15 @@ async fn migration_copies_existing_products_without_inventing_needle_stock() {
     // Ce schéma s'arrête avant les acomptes : on n'applique pas 015/016 en entier.
     // Les lectures actuelles ont seulement besoin des colonnes d'archive.
     sqlx::query("ALTER TABLE lots ADD COLUMN archived_at TEXT")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    // La contenance (021) est lue par les listes actuelles ; ce schéma s'arrête avant.
+    sqlx::query("ALTER TABLE lots ADD COLUMN content_amount INTEGER")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE lots ADD COLUMN content_unit TEXT")
         .execute(&db.pool)
         .await
         .unwrap();

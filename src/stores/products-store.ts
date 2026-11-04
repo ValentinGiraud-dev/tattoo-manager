@@ -10,6 +10,10 @@ export interface LotSummary {
   singleUse: boolean;
   afterOpeningMonths: number | null;
   productUrl: string | null;
+  /** Contenance d'une pièce. `null` avec `contentUnit` : pas d'étiquette. */
+  contentAmount: number | null;
+  /** `ML`, `CL`, `L`, `G` ou `KG`. */
+  contentUnit: string | null;
   categoryId: string | null;
   /** « Aiguilles › RL », `null` sans catégorie. */
   categoryPath: string | null;
@@ -41,7 +45,7 @@ export interface CreateLotInput {
   productUrl: string | null;
   quantity: number;
   categoryId: string | null;
-  /** Avec une fiche : nom, type, durée, lien et catégorie viennent de la fiche. */
+  /** Avec une fiche : nom, type, durée, contenance, lien et catégorie viennent de la fiche. */
   productId: string | null;
 }
 
@@ -67,6 +71,10 @@ export interface ProductSheet {
   singleUse: boolean;
   afterOpeningMonths: number | null;
   productUrl: string | null;
+  /** Contenance d'une pièce. `null` avec `contentUnit` : pas d'étiquette. */
+  contentAmount: number | null;
+  /** `ML`, `CL`, `L`, `G` ou `KG`. */
+  contentUnit: string | null;
   createdAt: string;
   updatedAt: string;
   lotCount: number;
@@ -139,6 +147,8 @@ export interface ProductSheetInput {
   singleUse: boolean;
   afterOpeningMonths: number | null;
   productUrl: string | null;
+  contentAmount: number | null;
+  contentUnit: string | null;
   lowStockThreshold: number | null;
   /** `null` = 30 jours, 0 = pas d'alerte anticipée, N = N jours avant. */
   expiryWarningDays: number | null;
@@ -225,6 +235,8 @@ export interface SessionUsageItem {
   singleUse: boolean;
   openedAt: string | null;
   afterOpeningMonths: number | null;
+  contentAmount: number | null;
+  contentUnit: string | null;
   quantity: number;
   /** Date de la séance ; `expired` est évalué à cette date. */
   sessionDate: string;
@@ -247,10 +259,16 @@ export interface LinkableItem {
   stock: number;
   openedAt: string | null;
   afterOpeningMonths: number | null;
+  contentAmount: number | null;
+  contentUnit: string | null;
   usefulUntil: string;
   expired: boolean;
   /** Fiche produit du lot ; `null` : lot sans fiche (non surveillé). */
   productId: string | null;
+  /** Catégorie du lot ; `null` : sans catégorie. */
+  categoryId: string | null;
+  /** Chemin affiché (« Aiguilles › RL »). */
+  categoryPath: string | null;
   productName: string | null;
   /** Stock utilisable de la fiche (tous ses lots non périmés). */
   productStock: number | null;

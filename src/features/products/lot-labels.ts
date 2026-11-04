@@ -2,6 +2,41 @@ import type { LotSummary } from "../../stores/products-store";
 
 export const emptyToNull = (value: string) => (value.trim() === "" ? null : value.trim());
 
+export const CONTENT_UNITS = [
+  { value: "ML", label: "ml" },
+  { value: "CL", label: "cl" },
+  { value: "L", label: "L" },
+  { value: "G", label: "g" },
+  { value: "KG", label: "kg" },
+] as const;
+
+/** « 50 cl ». `null` si le nombre ou l'unité manque. */
+export function contentLabel(amount: number | null, unit: string | null): string | null {
+  if (amount == null || unit == null) return null;
+  const found = CONTENT_UNITS.find((item) => item.value === unit);
+  if (!found) return null;
+  return `${amount} ${found.label}`;
+}
+
+/** Nombre et unité ensemble, ou les deux vides. Sinon le message à afficher. */
+export function parseContent(
+  amount: string,
+  unit: string,
+): { amount: number | null; unit: string | null } | string {
+  const trimmed = amount.trim();
+  const hasAmount = trimmed !== "";
+  const hasUnit = unit !== "";
+  if (!hasAmount && !hasUnit) return { amount: null, unit: null };
+  if (!hasAmount || !hasUnit) {
+    return "Indique la contenance et son unité, ou laisse les deux vides";
+  }
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < 1 || value > 100_000) {
+    return "La contenance doit être un nombre entre 1 et 100 000";
+  }
+  return { amount: value, unit };
+}
+
 export const MOVEMENT_LABELS: Record<string, string> = {
   PURCHASE: "Réception",
   CONSUMPTION: "Consommation",
@@ -18,28 +53,20 @@ export const MOVEMENT_ARTICLE: Record<string, string> = {
   ADJUSTMENT: "cet ajustement",
 };
 
-export const EXIT_ACTIONS: Record<string, { title: string; label: string; body: string }> = {
-  CONSUMPTION: {
-    title: "Marquer cette pièce comme terminée ?",
-    label: "Marquer terminée",
-    body: "La pièce sort du stock et ne sera plus proposée dans les séances.",
-  },
-  LOSS: {
-    title: "Déclarer cette pièce perdue ?",
-    label: "Déclarer perdue",
-    body: "La pièce sort du stock et ne sera plus proposée dans les séances.",
-  },
-  EXPIRATION: {
-    title: "Sortir cette pièce comme périmée ?",
-    label: "Sortir comme périmée",
-    body: "La pièce sort du stock et ne sera plus proposée dans les séances.",
-  },
-  RETURN: {
-    title: "Renvoyer cette pièce ?",
-    label: "Renvoyer la pièce",
-    body: "La pièce sort du stock (retour fournisseur) et ne sera plus proposée dans les séances.",
-  },
-};
+export type ExitChoice = { value: string; label: string; description: string };
+
+/** Sortie d'une pièce déjà ouverte. */
+export const OPENED_EXIT_CHOICES: ExitChoice[] = [
+  { value: "CONSUMPTION", label: "Terminée", description: "La pièce est vide." },
+  { value: "LOSS", label: "Perdue", description: "Elle n'est plus là." },
+  { value: "EXPIRATION", label: "Périmée", description: "Sa date ou son délai est dépassé." },
+  { value: "RETURN", label: "Renvoyée", description: "Retour au fournisseur." },
+];
+
+/** Une pièce encore scellée ne se marque pas terminée. */
+export const SEALED_EXIT_CHOICES: ExitChoice[] = OPENED_EXIT_CHOICES.filter(
+  (choice) => choice.value !== "CONSUMPTION",
+);
 
 export const EXIT_LABELS: Record<string, string> = {
   CONSUMPTION: "Terminé",
@@ -47,6 +74,33 @@ export const EXIT_LABELS: Record<string, string> = {
   EXPIRATION: "Périmé",
   RETURN: "Renvoyé",
 };
+
+type Piece = { inStock: boolean; openedAt: string | null };
+
+/** Ouvertes, scellées, sorties, dans l'ordre d'origine de chaque groupe. */
+export function groupPieces<T extends Piece>(
+  units: readonly T[],
+): {
+  opened: T[];
+  sealed: T[];
+  exited: T[];
+} {
+  const opened: T[] = [];
+  const sealed: T[] = [];
+  const exited: T[] = [];
+  for (const unit of units) {
+    if (!unit.inStock) exited.push(unit);
+    else if (unit.openedAt) opened.push(unit);
+    else sealed.push(unit);
+  }
+  return { opened, sealed, exited };
+}
+
+/** « 3 en stock · 1 ouverte · 2 scellées ». */
+export function pieceSummary(opened: number, sealed: number): string {
+  const stock = opened + sealed;
+  return `${stock} en stock · ${opened} ouverte${opened > 1 ? "s" : ""} · ${sealed} scellée${sealed > 1 ? "s" : ""}`;
+}
 
 export function stockLabel(lot: LotSummary): string {
   if (lot.singleUse) {

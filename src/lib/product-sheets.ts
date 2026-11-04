@@ -33,6 +33,8 @@ export function sheetInputFromLot(lot: LotSummary): ProductSheetInput {
     singleUse: lot.singleUse,
     afterOpeningMonths: lot.singleUse ? null : lot.afterOpeningMonths,
     productUrl: lot.productUrl,
+    contentAmount: lot.singleUse ? null : lot.contentAmount,
+    contentUnit: lot.singleUse ? null : lot.contentUnit,
     lowStockThreshold: null,
     expiryWarningDays: null,
   };

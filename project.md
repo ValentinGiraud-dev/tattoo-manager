@@ -489,7 +489,7 @@ Photos et documents associés viendront plus tard.
 
 # 📦 Produits
 
-À l'écran, un produit est une **fiche produit** (nom, marque, catégorie, type, durée après ouverture, lien), et chaque réception est un **lot** rattaché à la fiche (migration 013). Le lot porte ce qui est imprimé une fois : nom, numéro, dates, type, durée après ouverture, URL. L'identité d'un lot est le couple nom + numéro, sans tenir compte de la casse. Les lots reçus avant les fiches restent sans fiche jusqu'à ce qu'on la crée ou la choisisse.
+À l'écran, un produit est une **fiche produit** (nom, marque, catégorie, type, durée après ouverture, contenance, lien), et chaque réception est un **lot** rattaché à la fiche (migration 013). Le lot porte ce qui est imprimé une fois : nom, numéro, dates, type, durée après ouverture et URL. Pour un usage multiple, la fiche porte une contenance facultative (migration 022 : 50 cl, 30 ml, 200 g) ; le lot en garde une copie à la réception (migration 021). L'identité d'un lot est le couple nom + numéro, sans tenir compte de la casse. Les lots reçus avant les fiches restent sans fiche jusqu'à ce qu'on la crée ou la choisisse.
 
 ```text
 Lot
@@ -501,6 +501,8 @@ Lot
 ├── single_use              1 = usage unique, 0 = encre
 ├── after_opening_months    NULL si usage unique
 ├── product_url
+├── content_amount          NULL, ou entier ; avec content_unit
+├── content_unit            ML CL L G KG, usage multiple seulement
 ├── created_at
 └── updated_at
 ```
@@ -593,7 +595,7 @@ Usage unique : le stock du lot est `SUM(quantity)`. Lier le lot à une séance �
 
 Encre : chaque flacon a ses mouvements de +1 ou −1. Le stock est le nombre de flacons encore là. Lier un flacon à une séance ne change pas le stock. Le sortir est une action à part : terminé (`CONSUMPTION` sans séance), perdu, périmé ou renvoyé. Un flacon ne sort pas deux fois.
 
-Un lot périmé reste sélectionnable. Rien n'est jeté automatiquement. On ne suit pas les millilitres.
+Un lot périmé reste sélectionnable. Rien n'est jeté automatiquement. On ne suit pas les millilitres utilisés : la contenance d'une fiche à usage multiple est une étiquette (50 cl, 100 cl) recopiée sur les lots reçus ensuite, le stock reste un nombre de pièces.
 
 ---
 

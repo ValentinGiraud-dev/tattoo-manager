@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 use super::archive;
+use super::categories;
 use super::error::LotError;
 use super::expiry;
 use super::product_sheets::{self, ProductSheetView};
@@ -26,6 +27,8 @@ pub struct SessionUsageItem {
     pub single_use: bool,
     pub opened_at: Option<String>,
     pub after_opening_months: Option<i64>,
+    pub content_amount: Option<i64>,
+    pub content_unit: Option<String>,
     pub quantity: i64,
     /// Date de la séance : la péremption d'un produit lié s'évalue à cette date.
     pub session_date: String,
@@ -85,12 +88,18 @@ pub struct LinkableItem {
     pub stock: i64,
     pub opened_at: Option<String>,
     pub after_opening_months: Option<i64>,
+    pub content_amount: Option<i64>,
+    pub content_unit: Option<String>,
     #[sqlx(skip)]
     pub useful_until: String,
     #[sqlx(skip)]
     pub expired: bool,
     /// Fiche produit du lot (vide : lot sans fiche, non surveillé).
     pub product_id: Option<String>,
+    pub category_id: Option<String>,
+    /// Chemin affiché (« Aiguilles › RL »). Vide : lot sans catégorie.
+    #[sqlx(skip)]
+    pub category_path: Option<String>,
     #[sqlx(skip)]
     pub product_name: Option<String>,
     /// Stock utilisable de la fiche (tous ses lots non périmés).
@@ -139,6 +148,8 @@ SELECT
     l.single_use,
     u.opened_at,
     l.after_opening_months,
+    l.content_amount,
+    l.content_unit,
     CASE
         WHEN su.lot_id IS NOT NULL THEN COALESCE((
             SELECT SUM(-m.quantity)
@@ -265,13 +276,24 @@ pub async fn list_linkable(
                 ), 0) AS stock,
                 CAST(NULL AS TEXT) AS opened_at,
                 l.after_opening_months,
-                l.product_id
+                l.content_amount,
+                l.content_unit,
+                l.product_id,
+                l.category_id
             FROM lots l
             WHERE l.single_use = 1
               AND l.archived_at IS NULL
               AND COALESCE((
                   SELECT SUM(m.quantity) FROM stock_movements m WHERE m.lot_id = l.id
               ), 0) > 0
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM session_usages su
+                  LEFT JOIN session_usage_voids v ON v.session_usage_id = su.id
+                  WHERE su.session_id = ?1
+                    AND su.lot_id = l.id
+                    AND v.session_usage_id IS NULL
+              )
               AND (
                   ?2 IS NULL
                   OR l.name LIKE ?2 ESCAPE '\\'
@@ -288,7 +310,10 @@ pub async fn list_linkable(
                 1 AS stock,
                 u.opened_at,
                 l.after_opening_months,
-                l.product_id
+                l.content_amount,
+                l.content_unit,
+                l.product_id,
+                l.category_id
             FROM units u
             INNER JOIN lots l ON l.id = u.lot_id
             WHERE l.single_use = 0
@@ -300,13 +325,36 @@ pub async fn list_linkable(
                   SELECT unit_id FROM session_usages
                   WHERE session_id = ?1 AND unit_id IS NOT NULL
               )
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM session_usages su
+                  LEFT JOIN units linked ON linked.id = su.unit_id
+                  LEFT JOIN session_usage_voids v ON v.session_usage_id = su.id
+                  WHERE su.session_id = ?1
+                    AND v.session_usage_id IS NULL
+                    AND (su.lot_id = l.id OR linked.lot_id = l.id)
+              )
+              AND u.id = (
+                  SELECT u2.id
+                  FROM units u2
+                  WHERE u2.lot_id = l.id
+                    AND COALESCE((
+                        SELECT SUM(m.quantity) FROM stock_movements m WHERE m.unit_id = u2.id
+                    ), 0) > 0
+                    AND u2.id NOT IN (
+                        SELECT unit_id FROM session_usages
+                        WHERE session_id = ?1 AND unit_id IS NOT NULL
+                    )
+                  ORDER BY u2.opened_at IS NULL, u2.opened_at, u2.created_at, u2.id
+                  LIMIT 1
+              )
               AND (
                   ?2 IS NULL
                   OR l.name LIKE ?2 ESCAPE '\\'
                   OR l.lot_number LIKE ?2 ESCAPE '\\'
               )
         )
-        ORDER BY name COLLATE NOCASE, lot_number COLLATE NOCASE, opened_at IS NULL, opened_at",
+        ORDER BY name COLLATE NOCASE, lot_number COLLATE NOCASE",
     )
     .bind(session_id)
     .bind(pattern)
@@ -334,7 +382,44 @@ pub async fn list_linkable(
             }
         }
     }
+    if items.iter().any(|item| item.category_id.is_some()) {
+        let paths = categories::category_paths(pool).await?;
+        for item in &mut items {
+            if let Some(id) = &item.category_id {
+                item.category_path = paths.get(id).cloned();
+            }
+        }
+    }
     Ok(items)
+}
+
+/// Ouvre une pièce encore scellée au moment où on la lie.
+/// Date de la séance, ou aujourd'hui si la séance est à venir.
+async fn open_sealed_unit(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    unit_id: &str,
+    session_date: &str,
+) -> Result<(), LotError> {
+    let opened_at: Option<String> = sqlx::query_scalar("SELECT opened_at FROM units WHERE id = ?")
+        .bind(unit_id)
+        .fetch_one(&mut **tx)
+        .await?;
+    if opened_at.is_some() {
+        return Ok(());
+    }
+    let today = expiry::today().format("%Y-%m-%d").to_string();
+    let date = if session_date <= today.as_str() {
+        session_date
+    } else {
+        today.as_str()
+    };
+    let sql = format!("UPDATE units SET opened_at = ?, updated_at = {NOW} WHERE id = ?");
+    sqlx::query(&sql)
+        .bind(date)
+        .bind(unit_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 pub async fn link_session(
@@ -400,6 +485,11 @@ pub async fn link_session(
             }
             return Err(LotError::AlreadyLinked);
         }
+        let session_date: String = sqlx::query_scalar("SELECT date FROM sessions WHERE id = ?")
+            .bind(&session_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        open_sealed_unit(&mut tx, &unit_id, &session_date).await?;
         let sql = format!(
             "INSERT INTO session_usages (id, session_id, lot_id, unit_id, created_at)
              VALUES (lower(hex(randomblob(16))), ?, NULL, ?, {NOW})

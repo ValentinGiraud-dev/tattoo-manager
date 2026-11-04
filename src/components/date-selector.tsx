@@ -5,9 +5,11 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent,
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { formatNumericDate, parseTypedDate } from "../lib/date-input";
 
 const WEEKDAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"] as const;
 
@@ -37,6 +39,9 @@ type DateSelectorProps = {
   /** Année min / max (défaut : 1920 → année courante) */
   minYear?: number;
   maxYear?: number;
+  /** Bornes exactes `AAAA-MM-JJ`, en plus des années. */
+  minDate?: string;
+  maxDate?: string;
 };
 
 function parseIso(value: string | null | undefined): Date | null {
@@ -58,14 +63,6 @@ function toIso(date: Date): string {
   const m = String(date.getMonth() + 1).padStart(2, "0");
   const d = String(date.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
-}
-
-function formatDisplay(date: Date): string {
-  return new Intl.DateTimeFormat("fr-FR", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(date);
 }
 
 function startOfMonth(year: number, month: number): Date {
@@ -123,16 +120,18 @@ export function DateSelector({
   value,
   defaultValue = null,
   onChange,
-  placeholder = "Choisir une date",
+  placeholder = "JJ/MM/AAAA",
   id,
   disabled = false,
   minYear = 1920,
   maxYear = new Date().getFullYear(),
+  minDate,
+  maxDate,
 }: DateSelectorProps) {
   const autoId = useId();
   const fieldId = id ?? autoId;
   const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const isControlled = value !== undefined;
   const [internal, setInternal] = useState<string | null>(defaultValue ?? null);
@@ -140,6 +139,27 @@ export function DateSelector({
   const selected = useMemo(() => parseIso(selectedIso), [selectedIso]);
 
   const [open, setOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const formatted = selected ? formatNumericDate(toIso(selected)) : "";
+  const shown = focused || error ? draft : formatted;
+
+  function outOfRange(iso: string): string | null {
+    const year = Number(iso.slice(0, 4));
+    if (year < minYear || year > maxYear) {
+      return `Choisis une année entre ${minYear} et ${maxYear}`;
+    }
+    if (minDate && iso < minDate)
+      return `Choisis une date à partir du ${formatNumericDate(minDate)}`;
+    if (maxDate && iso > maxDate) return `Choisis une date jusqu'au ${formatNumericDate(maxDate)}`;
+    return null;
+  }
+
+  function applyValidity(message: string | null) {
+    setError(message);
+    inputRef.current?.setCustomValidity(message ?? "");
+  }
   const initialCursor = selected ?? new Date();
   const [cursorYear, setCursorYear] = useState(() =>
     clampYear(initialCursor.getFullYear(), minYear, maxYear),
@@ -188,7 +208,7 @@ export function DateSelector({
 
   useEffect(() => {
     if (!open) return;
-    const trigger = triggerRef.current;
+    const trigger = inputRef.current;
     const panel = panelRef.current;
     panel?.focus({ preventScroll: true });
 
@@ -219,8 +239,60 @@ export function DateSelector({
   }
 
   function selectDay(day: number) {
-    commit(toIso(new Date(cursorYear, cursorMonth, day)));
+    const iso = toIso(new Date(cursorYear, cursorMonth, day));
+    const problem = outOfRange(iso);
+    if (problem) return;
+    setDraft(formatNumericDate(iso));
+    applyValidity(null);
+    commit(iso);
     setOpen(false);
+  }
+
+  function onDraftChange(next: string) {
+    setDraft(next);
+    const trimmed = next.trim();
+    if (trimmed === "") {
+      applyValidity(null);
+      commit(null);
+      return;
+    }
+    const iso = parseTypedDate(trimmed);
+    if (!iso) {
+      setError(null);
+      inputRef.current?.setCustomValidity("Écris la date ainsi : 04/11/2026");
+      return;
+    }
+    const problem = outOfRange(iso);
+    if (problem) {
+      applyValidity(problem);
+      return;
+    }
+    applyValidity(null);
+    commit(iso);
+  }
+
+  function onDraftBlur(event: FocusEvent<HTMLInputElement>) {
+    const trimmed = event.currentTarget.value.trim();
+    setFocused(false);
+    setDraft(trimmed);
+    if (trimmed === "") {
+      applyValidity(null);
+      commit(null);
+      return;
+    }
+    const iso = parseTypedDate(trimmed);
+    if (!iso) {
+      applyValidity("Écris la date ainsi : 04/11/2026");
+      return;
+    }
+    const problem = outOfRange(iso);
+    if (problem) {
+      applyValidity(problem);
+      return;
+    }
+    setDraft(formatNumericDate(iso));
+    applyValidity(null);
+    commit(iso);
   }
 
   function shiftMonth(delta: number) {
@@ -265,8 +337,8 @@ export function DateSelector({
     return items;
   }, [cursorYear, cursorMonth, selected]);
 
-  function onTriggerKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
+  function onInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown" && event.altKey) {
       event.preventDefault();
       openPicker();
     }
@@ -277,28 +349,40 @@ export function DateSelector({
       {name ? <input type="hidden" name={name} value={selectedIso ?? ""} /> : null}
 
       <div className="flex gap-2">
-        <button
-          ref={triggerRef}
+        <input
+          ref={inputRef}
           id={fieldId}
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={disabled}
+          placeholder={placeholder}
+          value={shown}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${fieldId}-error` : undefined}
+          onFocus={() => {
+            setFocused(true);
+            if (!error) setDraft(formatted);
+          }}
+          onChange={(event) => onDraftChange(event.target.value)}
+          onBlur={onDraftBlur}
+          onKeyDown={onInputKeyDown}
+          className={`min-w-0 flex-1 rounded-md border bg-bg px-3 py-2 text-[14px] text-fg transition-colors outline-none placeholder:text-fg-faint focus:border-accent disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-fg-muted ${
+            error ? "border-danger" : "border-line-strong"
+          }`}
+        />
+        <button
           type="button"
           disabled={disabled}
+          aria-label="Ouvrir le calendrier"
           aria-haspopup="dialog"
           aria-expanded={open}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => (open ? setOpen(false) : openPicker())}
-          onKeyDown={onTriggerKeyDown}
-          className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-md border border-line-strong bg-bg px-3 py-2 text-left text-[14px] text-fg transition-colors outline-none hover:border-accent focus-visible:border-accent active:scale-[0.995] disabled:opacity-45"
+          className="grid w-10 shrink-0 place-items-center rounded-md border border-line-strong bg-bg text-fg-muted outline-none hover:border-accent hover:text-fg focus-visible:border-accent disabled:opacity-45"
         >
-          <span className={`truncate ${selected ? "text-fg" : "text-fg-faint"}`}>
-            {selected ? formatDisplay(selected) : placeholder}
-          </span>
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            aria-hidden="true"
-            className="shrink-0 text-fg-faint"
-          >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <rect
               x="2"
               y="3"
@@ -322,13 +406,23 @@ export function DateSelector({
           <button
             type="button"
             aria-label="Effacer la date"
-            onClick={() => commit(null)}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              setDraft("");
+              applyValidity(null);
+              commit(null);
+            }}
             className="rounded-md border border-line-strong px-3 text-[12.5px] text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg active:scale-[0.97]"
           >
             Effacer
           </button>
         ) : null}
       </div>
+      {error ? (
+        <p id={`${fieldId}-error`} role="alert" className="mt-1.5 text-[12.5px] text-danger">
+          {error}
+        </p>
+      ) : null}
 
       {/* Portail : la liste des pièces coupe ce qui dépasse (overflow-hidden). */}
       {open
@@ -413,14 +507,15 @@ export function DateSelector({
                     <button
                       key={cell.iso}
                       type="button"
+                      disabled={outOfRange(cell.iso!) !== null}
                       onClick={() => selectDay(cell.day!)}
                       className={[
-                        "grid h-9 place-items-center rounded-md text-[13px] transition-colors active:scale-[0.97]",
+                        "grid h-9 place-items-center rounded-md text-[13px] transition-colors active:scale-[0.97] disabled:cursor-not-allowed disabled:text-fg-faint disabled:opacity-40 disabled:active:scale-100",
                         cell.isSelected
                           ? "bg-accent font-medium text-accent-fg"
                           : cell.isToday
                             ? "bg-surface-2 font-medium text-fg"
-                            : "text-fg hover:bg-surface-2",
+                            : "text-fg hover:bg-surface-2 disabled:hover:bg-transparent",
                       ].join(" ")}
                     >
                       {cell.day}
@@ -438,8 +533,11 @@ export function DateSelector({
                     const year = clampYear(today.getFullYear(), minYear, maxYear);
                     setCursorYear(year);
                     setCursorMonth(today.getMonth());
-                    if (year === today.getFullYear()) {
-                      commit(toIso(today));
+                    const iso = toIso(today);
+                    if (year === today.getFullYear() && outOfRange(iso) === null) {
+                      setDraft(formatNumericDate(iso));
+                      applyValidity(null);
+                      commit(iso);
                       setOpen(false);
                     }
                   }}
@@ -450,6 +548,8 @@ export function DateSelector({
                   type="button"
                   className="rounded-md px-2 py-1 text-[12.5px] text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
                   onClick={() => {
+                    setDraft("");
+                    applyValidity(null);
                     commit(null);
                     setOpen(false);
                   }}

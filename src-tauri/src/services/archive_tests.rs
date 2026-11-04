@@ -351,6 +351,8 @@ async fn sheet_without_lots_is_deleted_and_one_with_lots_is_archived() {
             product_url: None,
             low_stock_threshold: None,
             expiry_warning_days: None,
+            content_amount: None,
+            content_unit: None,
         },
         Vec::new(),
     )
@@ -371,6 +373,8 @@ async fn sheet_without_lots_is_deleted_and_one_with_lots_is_archived() {
             product_url: None,
             low_stock_threshold: None,
             expiry_warning_days: None,
+            content_amount: None,
+            content_unit: None,
         },
         Vec::new(),
     )

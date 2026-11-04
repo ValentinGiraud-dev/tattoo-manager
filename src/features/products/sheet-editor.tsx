@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { ArchiveBanner, ArchiveMention } from "../../components/archive-controls";
 import { BackButton } from "../../components/back-button";
 import { btnPrimary, cardClass } from "../../components/styles";
@@ -17,6 +17,7 @@ import {
 import { toast } from "../../stores/toast-store";
 import { useUIStore } from "../../stores/ui-store";
 import { AuditHistory } from "../journal/audit-history";
+import { LotDialog } from "./lot-dialog";
 import { LotForm } from "./lot-form";
 import { LotRow } from "./lot-row";
 import { SheetFacts } from "./sheet-facts";
@@ -33,8 +34,8 @@ type Loaded = {
 
 /**
  * Création et fiche d'un produit. Une fiche déjà enregistrée s'ouvre en lecture :
- * le crayon passe au formulaire. Les lots sont une liste ; « Ajouter un lot »
- * déplie la réception dans la carte.
+ * le crayon passe au formulaire. Les lots sont une liste ; un clic ouvre le lot
+ * dans une fenêtre. « Ajouter un lot » déplie la réception dans la carte.
  */
 export function SheetEditor({
   sheet,
@@ -43,7 +44,7 @@ export function SheetEditor({
   backLabel,
   onBack,
   onSaved,
-  onOpenLot,
+  onCreateSheet,
 }: {
   sheet?: ProductSheet;
   fromLot?: LotSummary;
@@ -52,7 +53,8 @@ export function SheetEditor({
   backLabel?: string;
   onBack: () => void;
   onSaved: (sheet: ProductSheet) => void;
-  onOpenLot: (lot: LotSummary) => void;
+  /** Le lot a été détaché : créer sa fiche sans quitter le fil. */
+  onCreateSheet: (lot: LotSummary) => void;
 }) {
   const {
     listAllLots,
@@ -72,6 +74,7 @@ export function SheetEditor({
   const archived = sheet?.archivedAt != null;
   const [editing, setEditing] = useState(sheet === undefined);
   const [addingLot, setAddingLot] = useState(false);
+  const [openedLot, setOpenedLot] = useState<LotSummary | null>(null);
   const [lotsReload, setLotsReload] = useState(0);
   const key = sheet
     ? `${sheet.id}:${sheet.updatedAt}:${sheet.lotCount}:${sheet.stock}:${lotsReload}`
@@ -80,6 +83,12 @@ export function SheetEditor({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fresh = loaded?.key === key ? loaded : null;
+
+  // Fermer le formulaire raccourcit la page. On revient en haut, sinon le
+  // défilement reste sur le bouton et la fiche s'affiche coupée, sans retour.
+  useLayoutEffect(() => {
+    document.querySelector("main")?.scrollTo(0, 0);
+  }, [editing]);
 
   useEffect(() => {
     if (!sheet) return;
@@ -340,7 +349,7 @@ export function SheetEditor({
                       <LotRow
                         lot={lot}
                         title={`Lot ${lot.lotNumber}`}
-                        onOpen={() => onOpenLot(lot)}
+                        onOpen={() => setOpenedLot(lot)}
                         onRemove={
                           archived || lot.archivedAt ? undefined : () => void removeLot(lot)
                         }
@@ -440,6 +449,24 @@ export function SheetEditor({
             </div>
           )}
         </>
+      )}
+      {sheet && openedLot && (
+        <LotDialog
+          lot={openedLot}
+          onClose={() => {
+            setOpenedLot(null);
+            void received();
+          }}
+          onChange={(next) => {
+            if (next.productId !== sheet.id) setOpenedLot(null);
+            else setOpenedLot(next);
+            void received();
+          }}
+          onCreateSheet={(next) => {
+            setOpenedLot(null);
+            onCreateSheet(next);
+          }}
+        />
       )}
     </div>
   );

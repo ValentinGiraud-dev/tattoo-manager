@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { DateSelector } from "../../components/date-selector";
 import { btnGhost, btnPrimary, fieldClass, labelClass } from "../../components/styles";
+import { useConfirm } from "../../components/use-confirm";
 import { useGuardedLeave, useUnsavedChanges } from "../../components/unsaved-changes";
 import { useProductsStore, type LotSummary } from "../../stores/products-store";
 import { toast } from "../../stores/toast-store";
@@ -12,11 +13,19 @@ import { emptyToNull } from "./lot-labels";
 export function EditLotForm({
   lot,
   onDone,
+  layout = "page",
+  titleId,
+  onDirtyChange,
 }: {
   lot: LotSummary;
   onDone: (saved?: LotSummary) => void;
+  /** `embedded` : dans la fenêtre du lot, sans les marges de page. */
+  layout?: "page" | "embedded";
+  titleId?: string;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { update, categories } = useProductsStore();
+  const confirm = useConfirm();
   const guardedLeave = useGuardedLeave();
   const [name, setName] = useState(lot.name);
   const [lotNumber, setLotNumber] = useState(lot.lotNumber);
@@ -43,6 +52,9 @@ export function EditLotForm({
       productUrl !== (lot.productUrl ?? "") ||
       categoryId !== lot.categoryId);
   useUnsavedChanges(dirty);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -80,14 +92,40 @@ export function EditLotForm({
     }
   }
 
-  const leave = () => void guardedLeave(() => onDone());
+  function leave() {
+    if (layout === "embedded") {
+      if (!dirty) {
+        onDone();
+        return;
+      }
+      void confirmAbandon();
+      return;
+    }
+    void guardedLeave(() => onDone());
+  }
+
+  async function confirmAbandon() {
+    const ok = await confirm({
+      title: "Abandonner les modifications ?",
+      body: "Ce que tu as saisi dans ce formulaire ne sera pas enregistré.",
+      confirmLabel: "Abandonner",
+      cancelLabel: "Continuer la saisie",
+      tone: "danger",
+    });
+    if (!ok) return;
+    onDone();
+  }
 
   return (
     <form
       onSubmit={(event) => void submit(event)}
-      className="mx-auto flex max-w-xl flex-col gap-4 px-8 py-10"
+      className={
+        layout === "page"
+          ? "mx-auto flex max-w-xl flex-col gap-4 px-8 py-10"
+          : "flex flex-col gap-4"
+      }
     >
-      <FormHeader title="Modifier le lot" onBack={leave} />
+      <FormHeader title="Modifier le lot" onBack={leave} titleId={titleId} />
 
       {identityLocked && (
         <Notice>
@@ -101,6 +139,7 @@ export function EditLotForm({
         Nom *
         <input
           required
+          autoFocus={layout === "embedded" && !identityLocked}
           value={name}
           onChange={(event) => setName(event.target.value)}
           disabled={identityLocked}
@@ -140,7 +179,7 @@ export function EditLotForm({
           id="lot-expiration"
           value={expirationDate}
           onChange={setExpirationDate}
-          placeholder="Choisir la date d'expiration"
+          placeholder="JJ/MM/AAAA"
           minYear={currentYear - 5}
           maxYear={currentYear + 20}
           disabled={identityLocked}
@@ -155,7 +194,7 @@ export function EditLotForm({
           id="lot-creation"
           value={creationDate}
           onChange={setCreationDate}
-          placeholder="Optionnel"
+          placeholder="JJ/MM/AAAA, optionnel"
           minYear={currentYear - 20}
           maxYear={currentYear + 1}
         />

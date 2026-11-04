@@ -368,7 +368,7 @@ export function SessionForm({
                 setDate(value);
                 touch();
               }}
-              placeholder="Choisir la date de séance"
+              placeholder="JJ/MM/AAAA"
               minYear={currentYear - 10}
               maxYear={currentYear + 2}
             />

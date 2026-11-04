@@ -13,6 +13,8 @@ use super::stock::{self, MovementDraft, MovementType};
 
 const MAX_BOTTLES: i64 = 500;
 const MAX_QUANTITY: i64 = 100_000;
+/// Contenance saisie dans l'unité choisie (50 cl, 30 ml, 200 g).
+const MAX_CONTENT: i64 = 100_000;
 
 const SUMMARY_SELECT: &str = r#"
 SELECT
@@ -24,6 +26,8 @@ SELECT
     l.single_use,
     l.after_opening_months,
     l.product_url,
+    l.content_amount,
+    l.content_unit,
     l.category_id,
     l.product_id,
     p.name AS product_name,
@@ -93,6 +97,10 @@ pub struct LotSummary {
     pub single_use: bool,
     pub after_opening_months: Option<i64>,
     pub product_url: Option<String>,
+    /// Contenance d'une pièce, dans `content_unit`. Vide : pas d'étiquette.
+    pub content_amount: Option<i64>,
+    /// `ML`, `CL`, `L`, `G` ou `KG`. Vide avec le nombre.
+    pub content_unit: Option<String>,
     pub category_id: Option<String>,
     /// « Aiguilles › RL ». Rempli en Rust depuis l'arbre des catégories.
     #[sqlx(skip)]
@@ -145,8 +153,8 @@ pub struct CreateLotInput {
     /// Catégorie de rangement (`None` : sans catégorie). Ignorée avec une fiche produit.
     #[serde(default)]
     pub category_id: Option<String>,
-    /// Fiche produit : nom, type, durée après ouverture, lien et catégorie en sont
-    /// repris (les champs du même nom ci-dessus sont alors ignorés).
+    /// Fiche produit : nom, type, durée après ouverture, contenance, lien et
+    /// catégorie en sont repris (les champs du même nom ci-dessus sont alors ignorés).
     #[serde(default)]
     pub product_id: Option<String>,
 }
@@ -231,6 +239,73 @@ fn normalize_shared(
         after_opening_months,
         product_url: sql::clean(product_url),
     })
+}
+
+pub(crate) struct LotContent {
+    pub amount: i64,
+    pub unit: &'static str,
+}
+
+fn content_unit_code(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_uppercase().as_str() {
+        "ML" => Some("ML"),
+        "CL" => Some("CL"),
+        "L" => Some("L"),
+        "G" => Some("G"),
+        "KG" => Some("KG"),
+        _ => None,
+    }
+}
+
+/// « 50 cl ». Vide si l'un des deux manque, ou si l'unité n'est pas connue.
+pub(crate) fn content_label(amount: Option<i64>, unit: Option<&str>) -> String {
+    let (Some(amount), Some(unit)) = (amount, unit) else {
+        return String::new();
+    };
+    let Some(code) = content_unit_code(unit) else {
+        return String::new();
+    };
+    let label = match code {
+        "ML" => "ml",
+        "CL" => "cl",
+        "L" => "L",
+        "G" => "g",
+        "KG" => "kg",
+        _ => return String::new(),
+    };
+    format!("{amount} {label}")
+}
+
+/// Les deux champs vont ensemble. Interdit sur un usage unique.
+pub(crate) fn normalize_content(
+    single_use: bool,
+    amount: Option<i64>,
+    unit: Option<String>,
+) -> Result<Option<LotContent>, LotError> {
+    let unit = sql::clean(unit);
+    if single_use {
+        if amount.is_some() || unit.is_some() {
+            return Err(LotError::Invalid("Un usage unique n'a pas de contenance"));
+        }
+        return Ok(None);
+    }
+    match (amount, unit) {
+        (None, None) => Ok(None),
+        (Some(_), None) | (None, Some(_)) => Err(LotError::Invalid(
+            "Indique la contenance et son unité, ou laisse les deux vides",
+        )),
+        (Some(amount), Some(unit)) => {
+            if !(1..=MAX_CONTENT).contains(&amount) {
+                return Err(LotError::Invalid(
+                    "La contenance doit être un nombre entre 1 et 100 000",
+                ));
+            }
+            let Some(code) = content_unit_code(&unit) else {
+                return Err(LotError::Invalid("Choisis une unité : ml, cl, L, g ou kg"));
+            };
+            Ok(Some(LotContent { amount, unit: code }))
+        }
+    }
 }
 
 fn check_quantity(single_use: bool, quantity: i64) -> Result<(), LotError> {
@@ -353,6 +428,14 @@ pub async fn create_lot(pool: &SqlitePool, input: CreateLotInput) -> Result<LotS
         product_url,
     )?;
     check_quantity(single_use, input.quantity)?;
+    // La contenance vient de la fiche, comme la durée après ouverture.
+    // Un lot déjà reçu la garde : une réception suivante ne la réécrit pas.
+    let content = match &sheet {
+        Some(sheet) => {
+            normalize_content(single_use, sheet.content_amount, sheet.content_unit.clone())?
+        }
+        None => None,
+    };
 
     let category_id = categories::check_lot_category(&mut tx, category_id).await?;
     let existing: Option<(String, bool, Option<String>)> = sqlx::query_as(
@@ -396,8 +479,8 @@ pub async fn create_lot(pool: &SqlitePool, input: CreateLotInput) -> Result<LotS
             "INSERT INTO lots
                 (id, name, lot_number, creation_date, expiration_date, single_use,
                  after_opening_months, product_url, category_id, product_id,
-                 created_at, updated_at)
-             VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, {NOW}, {NOW})
+                 content_amount, content_unit, created_at, updated_at)
+             VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {NOW}, {NOW})
              RETURNING id"
         );
         let lot_id: String = sqlx::query_scalar(&sql)
@@ -410,6 +493,8 @@ pub async fn create_lot(pool: &SqlitePool, input: CreateLotInput) -> Result<LotS
             .bind(&normalized.product_url)
             .bind(&category_id)
             .bind(sheet.as_ref().map(|sheet| sheet.id.as_str()))
+            .bind(content.as_ref().map(|content| content.amount))
+            .bind(content.as_ref().map(|content| content.unit))
             .fetch_one(&mut *tx)
             .await?;
         add_stock(&mut tx, &lot_id, single_use, input.quantity).await?;

@@ -1,3 +1,4 @@
+import { pickCalendarDay } from "./date-field";
 import { expect, test } from "./fixtures";
 
 test("créer Aiguilles › RL, y ranger un lot et filtrer la liste", async ({ page }) => {
@@ -53,11 +54,7 @@ test("créer Aiguilles › RL, y ranger un lot et filtrer la liste", async ({ pa
   // Réception d'un lot depuis la fiche : le formulaire se déplie, la fiche est déjà choisie.
   await page.getByRole("button", { name: "Ajouter un lot" }).click();
   await page.getByLabel("Numéro de lot *").fill("A-1");
-  await page.getByRole("button", { name: "Date d'expiration *" }).click();
-  await page
-    .getByRole("dialog", { name: "Choisir une date" })
-    .getByRole("button", { name: "15", exact: true })
-    .click();
+  await pickCalendarDay(page, "Date d'expiration *", "15");
   await page.getByRole("button", { name: "Enregistrer la réception" }).click();
   await expect(page.getByRole("list", { name: "Notifications" })).toContainText(
     "Lot ajouté au stock",

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { LotSummary } from "../../stores/products-store";
-import { stockLabel } from "./lot-labels";
+import { contentLabel, stockLabel } from "./lot-labels";
 
 const rowClass =
   "flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-2";
@@ -60,6 +60,7 @@ function LotSummaryText({
   children: ReactNode;
   footer?: ReactNode;
 }) {
+  const content = contentLabel(lot.contentAmount, lot.contentUnit);
   return (
     <span className="min-w-0 flex-1">
       <span className="flex flex-wrap items-center gap-2">
@@ -67,7 +68,8 @@ function LotSummaryText({
         {lot.expired && <Badge>Périmé</Badge>}
       </span>
       <span className="mt-0.5 block truncate text-[12.5px] text-fg-muted">
-        {children} · {stockLabel(lot)}
+        {children}
+        {content ? ` · ${content}` : ""} · {stockLabel(lot)}
       </span>
       {footer}
     </span>

@@ -299,6 +299,8 @@ struct UsageRow {
     expiration_date: String,
     after_opening_months: Option<i64>,
     single_use: bool,
+    content_amount: Option<i64>,
+    content_unit: Option<String>,
     opened_at: Option<String>,
     quantity: i64,
     void_reason: Option<String>,
@@ -309,6 +311,7 @@ async fn traceability(pool: &SqlitePool, from: NaiveDate, to: NaiveDate) -> Resu
     let rows = sqlx::query_as::<_, UsageRow>(
         "SELECT s.date AS session_date, c.first_name, c.last_name,
                 l.name, l.lot_number, l.expiration_date, l.after_opening_months, l.single_use,
+                l.content_amount, l.content_unit,
                 u.opened_at,
                 -- Quantité prise à la séance, même si le lien a été annulé depuis.
                 CASE WHEN su.lot_id IS NOT NULL THEN COALESCE((
@@ -339,6 +342,7 @@ async fn traceability(pool: &SqlitePool, from: NaiveDate, to: NaiveDate) -> Resu
         "Produit",
         "N° de lot",
         "Type",
+        "Contenance",
         "Ouvert le",
         "Quantité",
         "Utilisable jusqu'au",
@@ -368,6 +372,7 @@ async fn traceability(pool: &SqlitePool, from: NaiveDate, to: NaiveDate) -> Resu
                 "Encre (flacon)"
             }
             .to_string(),
+            super::lots::content_label(row.content_amount, row.content_unit.as_deref()),
             row.opened_at.clone().unwrap_or_default(),
             if row.single_use {
                 row.quantity.to_string()

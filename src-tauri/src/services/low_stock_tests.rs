@@ -70,6 +70,8 @@ async fn sheet(
             product_url: None,
             low_stock_threshold: threshold,
             expiry_warning_days: None,
+            content_amount: None,
+            content_unit: None,
         },
         vec![],
     )
@@ -239,6 +241,8 @@ async fn category_settings_are_checked() {
             product_url: None,
             low_stock_threshold: Some(-1),
             expiry_warning_days: None,
+            content_amount: None,
+            content_unit: None,
         },
         vec![],
     )
