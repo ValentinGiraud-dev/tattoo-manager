@@ -3,13 +3,14 @@ import { btnGhost, btnPrimary } from "../../components/styles";
 import { errorMessage, useSecurityStore } from "../../stores/security-store";
 import { NewPasswordFields } from "./password-fields";
 import { EMPTY_PASSWORD, newPasswordProblem } from "./password-rules";
+import { JoinPanel } from "../sync/join-panel";
 import { RestorePanel } from "./restore-panel";
 import { ScreenFrame } from "./screen-frame";
 
 /** Premier lancement (ou première version chiffrée) : création du mot de passe. */
 export function SetupScreen() {
   const { status, setup } = useSecurityStore();
-  const [mode, setMode] = useState<"create" | "restore">(
+  const [mode, setMode] = useState<"create" | "restore" | "join">(
     status?.vaultMissing ? "restore" : "create",
   );
   const [value, setValue] = useState(EMPTY_PASSWORD);
@@ -39,6 +40,14 @@ export function SetupScreen() {
   function restored() {
     // Rechargement complet : chaque écran repart des données restaurées.
     window.location.reload();
+  }
+
+  if (mode === "join") {
+    return (
+      <ScreenFrame>
+        <JoinPanel onJoined={restored} onCancel={() => setMode("create")} />
+      </ScreenFrame>
+    );
   }
 
   if (mode === "restore") {
@@ -107,14 +116,24 @@ export function SetupScreen() {
               : "Protéger mes données"}
           </button>
           {!converting && (
-            <button
-              type="button"
-              onClick={() => setMode("restore")}
-              disabled={saving}
-              className={btnGhost}
-            >
-              Restaurer une sauvegarde
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setMode("join")}
+                disabled={saving}
+                className={btnGhost}
+              >
+                Synchroniser avec un autre Mac
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("restore")}
+                disabled={saving}
+                className={btnGhost}
+              >
+                Restaurer une sauvegarde
+              </button>
+            </>
           )}
         </div>
       </form>

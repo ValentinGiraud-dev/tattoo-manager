@@ -982,8 +982,8 @@ La roadmap est indicative et pourra changer.
 
 Potentiellement :
 
-- [ ] Synchronisation cloud
-- [ ] Plusieurs ordinateurs
+- [x] Plusieurs ordinateurs d'une même personne : synchronisation par iCloud Drive (`sync.rs`), sans serveur
+- [ ] Synchronisation par un serveur (comptes, plusieurs personnes) : seulement si une demande existe
 - [ ] Comptes utilisateurs
 - [ ] Statistiques avancées
 - [ ] Notifications

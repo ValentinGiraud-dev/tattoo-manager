@@ -6,6 +6,7 @@ mod external_backup;
 pub mod models;
 mod security;
 mod services;
+mod sync;
 
 use std::fs;
 use tauri::Manager;
@@ -79,6 +80,12 @@ pub fn run() {
             commands::get_backup_settings,
             commands::list_backups,
             commands::restore_backup,
+            commands::get_sync_status,
+            commands::run_sync,
+            commands::set_sync_folder,
+            commands::load_sync_version,
+            commands::keep_local_version,
+            commands::join_sync,
             commands::database_status,
             commands::list_clients,
             commands::get_client,

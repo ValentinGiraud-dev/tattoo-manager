@@ -14,6 +14,7 @@ use crate::security::biometry::{self, BiometryOutcome};
 use crate::security::rotation;
 use crate::security::vault::{KdfParams, MasterKey, Vault, VaultError};
 use crate::services::audit::{self, event};
+use crate::sync::{self, LoadOutcome, SyncStatus};
 use serde_json::json;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -101,7 +102,11 @@ async fn open_with_key(
     // Rechiffrement interrompu : il se termine avant d'ouvrir la base.
     let rotated = rotation::is_pending(paths);
     let key = rotation::resume(paths, key).await?;
+    let unchanged = sync::unchanged_before_migration(paths, &key).await;
     let pool = database::open(paths, &key, &version(app)).await?;
+    if unchanged {
+        sync::accept_migration(&pool, paths).await;
+    }
     if rotated {
         let touch_id = config::load_settings(paths)
             .map(|settings| settings.security.touch_id)
@@ -330,6 +335,8 @@ pub async fn lock_app(
     let _operation = db.operation.lock().await;
     if let (Ok(pool), Ok(key)) = (db.pool(), db.key()) {
         let _ = backup_if_due(&app, &paths, &pool, &key, 1).await;
+        // Un échec est gardé dans l'état de la synchronisation, affiché à la réouverture.
+        sync::run(&pool, &key, &paths, &version(&app)).await;
     }
     if let Some(unlocked) = db.take() {
         unlocked.pool.close().await;
@@ -343,6 +350,7 @@ pub async fn on_exit(app: &AppHandle, db: &Db, paths: &AppPaths) {
     let _operation = db.operation.lock().await;
     if let (Ok(pool), Ok(key)) = (db.pool(), db.key()) {
         let _ = backup_now(app, paths, &pool, &key, false).await;
+        sync::run(&pool, &key, paths, &version(app)).await;
     }
     if let Some(unlocked) = db.take() {
         unlocked.pool.close().await;
@@ -849,7 +857,9 @@ pub async fn restore_backup(
         let _ = config::modify_settings(&paths, |settings| settings.security.touch_id = false);
     }
     config::modify_settings(&paths, |settings| {
-        if settings.backup.folder.is_none() {
+        // Une version écartée se restaure depuis les données de l'app : ce n'est pas
+        // un dossier de sauvegarde.
+        if settings.backup.folder.is_none() && !folder.starts_with(&paths.root) {
             settings.backup.folder = Some(folder.display().to_string());
         }
         settings.backup.last_fingerprint = None;
@@ -883,4 +893,108 @@ pub async fn reset_app(
     proof: crate::security::reset::ResetProof,
 ) -> Result<(), String> {
     crate::security::reset::run(&db, &paths, proof).await
+}
+
+// ---------------------------------------------------------------------------
+// Synchronisation entre Macs
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn get_sync_status(
+    db: State<'_, Db>,
+    paths: State<'_, AppPaths>,
+) -> Result<SyncStatus, String> {
+    let _operation = db.operation.lock().await;
+    // Lisible aussi sur un Mac neuf, avant toute base (écran de création).
+    if !sync::is_configured(&paths) {
+        return Ok(sync::off_status(&paths));
+    }
+    Ok(sync::status(&db.pool()?, &paths).await)
+}
+
+/// Appelée au déverrouillage puis régulièrement : envoie les changements de ce Mac,
+/// ou signale une version à charger. Ne remplace jamais les données ouvertes.
+#[tauri::command]
+pub async fn run_sync(
+    app: AppHandle,
+    db: State<'_, Db>,
+    paths: State<'_, AppPaths>,
+) -> Result<SyncStatus, String> {
+    let _operation = db.operation.lock().await;
+    Ok(sync::run(&db.pool()?, &db.key()?, &paths, &version(&app)).await)
+}
+
+/// Active la synchronisation dans un dossier, ou l'arrête (`None`).
+#[tauri::command]
+pub async fn set_sync_folder(
+    app: AppHandle,
+    db: State<'_, Db>,
+    paths: State<'_, AppPaths>,
+    folder: Option<String>,
+) -> Result<SyncStatus, String> {
+    let _operation = db.operation.lock().await;
+    let (pool, key) = (db.pool()?, db.key()?);
+    match folder {
+        Some(folder) => {
+            sync::connect(&pool, &key, &paths, &version(&app), Path::new(&folder)).await
+        }
+        None => {
+            sync::disconnect(&paths)?;
+            audit::record_event_after(&pool, event::SYNC_FOLDER_CHANGED, json!({ "folder": null }))
+                .await;
+            Ok(sync::status(&pool, &paths).await)
+        }
+    }
+}
+
+/// Remplace les données de ce Mac par une version reçue. L'écran se recharge ensuite.
+#[tauri::command]
+pub async fn load_sync_version(
+    app: AppHandle,
+    db: State<'_, Db>,
+    paths: State<'_, AppPaths>,
+    id: String,
+    password: Option<String>,
+) -> Result<LoadOutcome, String> {
+    let _operation = db.operation.lock().await;
+    sync::load(
+        &db,
+        &paths,
+        &version(&app),
+        &id,
+        password.map(Zeroizing::new),
+    )
+    .await
+}
+
+/// Conflit : les données de ce Mac remplacent celles des autres.
+#[tauri::command]
+pub async fn keep_local_version(
+    app: AppHandle,
+    db: State<'_, Db>,
+    paths: State<'_, AppPaths>,
+) -> Result<SyncStatus, String> {
+    let _operation = db.operation.lock().await;
+    sync::keep_local(&db.pool()?, &db.key()?, &paths, &version(&app)).await
+}
+
+/// Mac neuf : récupère les données de l'autre Mac.
+#[tauri::command]
+pub async fn join_sync(
+    app: AppHandle,
+    db: State<'_, Db>,
+    paths: State<'_, AppPaths>,
+    folder: String,
+    password: String,
+) -> Result<SecurityStatus, String> {
+    let _operation = db.operation.lock().await;
+    sync::join(
+        &db,
+        &paths,
+        &version(&app),
+        Path::new(&folder),
+        Zeroizing::new(password),
+    )
+    .await?;
+    Ok(status(&db, &paths))
 }

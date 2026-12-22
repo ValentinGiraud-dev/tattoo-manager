@@ -116,6 +116,16 @@ pub struct BackupEntry {
 /// Une copie chiffrée change d'octets à chaque écriture (vecteurs aléatoires) :
 /// on compare donc le contenu, pour ne pas refaire une sauvegarde identique.
 pub async fn fingerprint(pool: &SqlitePool) -> Result<String, sqlx::Error> {
+    // Une sauvegarde ne compte pas comme un changement à sauvegarder.
+    fingerprint_ignoring(pool, &[crate::services::audit::event::BACKUP_CREATED]).await
+}
+
+/// Même empreinte, sans les entrées du journal dont l'action est dans `ignored`
+/// (constantes de `audit::event`, jamais une saisie).
+pub async fn fingerprint_ignoring(
+    pool: &SqlitePool,
+    ignored: &[&'static str],
+) -> Result<String, sqlx::Error> {
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master
          WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -138,12 +148,8 @@ pub async fn fingerprint(pool: &SqlitePool) -> Result<String, sqlx::Error> {
             .map(|column| format!("quote(\"{}\")", column.replace('"', "\"\"")))
             .collect::<Vec<_>>()
             .join(" || char(31) || ");
-        // Une sauvegarde ne compte pas comme un changement à sauvegarder.
-        let filter = if table == "audit_log" {
-            format!(
-                " WHERE action != '{}'",
-                crate::services::audit::event::BACKUP_CREATED
-            )
+        let filter = if table == "audit_log" && !ignored.is_empty() {
+            format!(" WHERE action NOT IN ('{}')", ignored.join("', '"))
         } else {
             String::new()
         };
@@ -246,12 +252,7 @@ pub async fn create(
     remove_partials(&root);
 
     let now = chrono::Local::now();
-    let mut name = now.format("%Y-%m-%d-%H%M%S").to_string();
-    let mut index = 2;
-    while root.join(&name).exists() {
-        name = format!("{}-{index}", now.format("%Y-%m-%d-%H%M%S"));
-        index += 1;
-    }
+    let name = free_name(&root, &now);
     let partial = root.join(format!(".{name}.partial"));
     fs::create_dir_all(&partial)?;
 
@@ -305,6 +306,47 @@ pub async fn create(
     fs::rename(&partial, root.join(&name))?;
     prune(&root, KEEP)?;
     Ok(entry(&root, &name))
+}
+
+fn free_name(root: &Path, now: &chrono::DateTime<chrono::Local>) -> String {
+    let mut name = now.format("%Y-%m-%d-%H%M%S").to_string();
+    let mut index = 2;
+    while root.join(&name).exists() {
+        name = format!("{}-{index}", now.format("%Y-%m-%d-%H%M%S"));
+        index += 1;
+    }
+    name
+}
+
+/// Range comme une sauvegarde ordinaire un dossier déjà assemblé (base, coffre,
+/// documents, photos). Utilisé par la synchronisation pour une version écartée.
+/// Le dossier est déplacé : il doit être sur le même disque.
+pub fn store_assembled(
+    folder: &Path,
+    assembled: &Path,
+    app_version: String,
+    created_at: String,
+    fingerprint: String,
+    migration: i64,
+) -> Result<(), BackupError> {
+    let root = backups_root(folder)?;
+    fs::create_dir_all(&root)?;
+    let manifest = Manifest {
+        app: "Tracink".into(),
+        format: MANIFEST_FORMAT,
+        app_version,
+        created_at,
+        fingerprint,
+        migration,
+        documents: files::list_files(&assembled.join("documents"))?.len(),
+        photos: files::list_files(&assembled.join("photos"))?.len(),
+    };
+    let text = serde_json::to_string_pretty(&manifest)
+        .map_err(|_| BackupError::Invalid("Manifeste illisible.".into()))?;
+    fs::write(assembled.join("manifest.json"), text)?;
+    let name = free_name(&root, &chrono::Local::now());
+    fs::rename(assembled, root.join(name))?;
+    prune(&root, KEEP)
 }
 
 fn remove_partials(root: &Path) {
@@ -476,18 +518,54 @@ pub fn replace_current_data(
     paths: &AppPaths,
     backup: &VerifiedBackup,
 ) -> Result<PathBuf, BackupError> {
+    replace_data_from(paths, &backup.dir, "avant-restauration")
+}
+
+fn data_moves(paths: &AppPaths, aside: &Path) -> [(PathBuf, PathBuf); 4] {
+    [
+        (paths.database.clone(), aside.join("database.sqlite")),
+        (paths.vault.clone(), aside.join("vault.json")),
+        (paths.documents.clone(), aside.join("documents")),
+        (paths.photos.clone(), aside.join("photos")),
+    ]
+}
+
+/// Remet en place les données mises de côté par `replace_data_from`. La base doit
+/// être fermée ; ce qui les avait remplacées est effacé.
+pub fn put_back(paths: &AppPaths, aside: &Path) {
+    let _ = database::remove_with_sidecars(&paths.database);
+    let _ = fs::remove_file(&paths.vault);
+    let _ = fs::remove_dir_all(&paths.documents);
+    let _ = fs::remove_dir_all(&paths.photos);
+    for (current, target) in &data_moves(paths, aside) {
+        if *current == paths.database {
+            if target.exists() {
+                let _ = database::move_with_sidecars(target, current);
+            }
+        } else {
+            let _ = move_if_exists(target, current);
+        }
+    }
+    let _ = move_if_exists(
+        &aside.join("rotation.json"),
+        &paths.root.join("rotation.json"),
+    );
+}
+
+/// Remplace les données actuelles par celles de `source` (base, coffre, documents,
+/// photos), déjà vérifiées. Les anciennes vont dans `<prefix>-<horodatage>/`.
+pub fn replace_data_from(
+    paths: &AppPaths,
+    source: &Path,
+    prefix: &str,
+) -> Result<PathBuf, BackupError> {
     let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
-    let aside = paths.root.join(format!("avant-restauration-{stamp}"));
+    let aside = paths.root.join(format!("{prefix}-{stamp}"));
     fs::create_dir_all(&aside)?;
 
-    let moves: [(&Path, PathBuf); 4] = [
-        (&paths.database, aside.join("database.sqlite")),
-        (&paths.vault, aside.join("vault.json")),
-        (&paths.documents, aside.join("documents")),
-        (&paths.photos, aside.join("photos")),
-    ];
+    let moves = data_moves(paths, &aside);
     for (current, target) in &moves {
-        if *current == paths.database.as_path() {
+        if *current == paths.database {
             if current.exists() {
                 database::move_with_sidecars(current, target)?;
             }
@@ -501,30 +579,17 @@ pub fn replace_current_data(
     move_if_exists(&journal, &aside.join("rotation.json"))?;
 
     let copied = (|| {
-        fs::copy(backup.dir.join("database.sqlite"), &paths.database)?;
-        copy_dir(&backup.dir.join("documents"), &paths.documents)?;
-        copy_dir(&backup.dir.join("photos"), &paths.photos)?;
+        fs::copy(source.join("database.sqlite"), &paths.database)?;
+        copy_dir(&source.join("documents"), &paths.documents)?;
+        copy_dir(&source.join("photos"), &paths.photos)?;
         // Le coffre en dernier : tant qu'il manque, l'app ne croit pas la copie finie.
-        fs::copy(backup.dir.join("vault.json"), &paths.vault)?;
+        fs::copy(source.join("vault.json"), &paths.vault)?;
         Ok::<_, io::Error>(())
     })();
 
     if let Err(error) = copied {
         // Remise en place des données d'avant.
-        let _ = database::remove_with_sidecars(&paths.database);
-        let _ = fs::remove_file(&paths.vault);
-        let _ = fs::remove_dir_all(&paths.documents);
-        let _ = fs::remove_dir_all(&paths.photos);
-        for (current, target) in &moves {
-            if *current == paths.database.as_path() {
-                if target.exists() {
-                    let _ = database::move_with_sidecars(target, current);
-                }
-            } else {
-                let _ = move_if_exists(target, current);
-            }
-        }
-        let _ = move_if_exists(&aside.join("rotation.json"), &journal);
+        put_back(paths, &aside);
         return Err(error.into());
     }
     Ok(aside)

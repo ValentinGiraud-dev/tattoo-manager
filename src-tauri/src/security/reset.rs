@@ -76,6 +76,8 @@ pub async fn run(db: &Db, paths: &AppPaths, proof: ResetProof) -> Result<(), Str
     let key = db.key()?;
     let scope = proof.scope();
     authorize(paths, &key, proof).await?;
+    // Avant d'effacer : sans cela, la base vide partirait vers l'autre Mac.
+    crate::sync::disconnect(paths)?;
     // Un essai précédent a pu laisser l'ancienne base à côté : l'effacer tant
     // que l'app est encore ouverte sur la base courante.
     remove_file(&aside_path(paths))?;

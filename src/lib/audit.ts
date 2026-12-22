@@ -136,6 +136,9 @@ const FIELDS: Record<string, string> = {
   from: "Du",
   to: "Au",
   rows: "Lignes",
+  device: "Mac",
+  conflict: "Après un conflit",
+  replaced: "Versions écartées",
 };
 
 /** Champs techniques sans intérêt à l'écran (déjà dits par le titre ou le nom). */
@@ -178,6 +181,7 @@ const BOOLEAN_FIELDS = new Set([
   "enabled",
   "with_recovery_key",
   "existing_data",
+  "conflict",
 ]);
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -225,6 +229,14 @@ function eventTitle(entry: AuditEntry): string {
         : "Sauvegarde manuelle";
     case "BACKUP_RESTORED":
       return "Sauvegarde restaurée";
+    case "SYNC_FOLDER_CHANGED":
+      return valueOf(entry, "folder")
+        ? "Synchronisation entre Macs activée"
+        : "Synchronisation entre Macs arrêtée";
+    case "SYNC_LOADED":
+      return "Données reçues d'un autre Mac";
+    case "SYNC_KEPT_LOCAL":
+      return "Conflit : données de ce Mac gardées";
     case "KEY_ROTATED":
       return "Données rechiffrées avec une nouvelle clé";
     case "DATA_RESET":

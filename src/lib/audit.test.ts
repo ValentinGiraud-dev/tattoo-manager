@@ -87,6 +87,15 @@ describe("describeEntry", () => {
         }),
       ),
     ).toBe("Sauvegarde automatique");
+    expect(
+      describeEntry(
+        entry({
+          entity: "app",
+          action: "SYNC_LOADED",
+          changes: [{ field: "device", before: null, after: "Mac de l'atelier" }],
+        }),
+      ),
+    ).toBe("Données reçues d'un autre Mac");
     expect(describeEntry(entry({ entity: "app", action: "DATA_RESET" }))).toBe(
       "Données réinitialisées",
     );

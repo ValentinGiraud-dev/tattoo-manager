@@ -22,7 +22,7 @@ Tracink contient des données personnelles et, avec les questionnaires, des donn
 
 ## Réseau
 
-- L'app fonctionne hors ligne. Seule requête sortante : l'updater vers les releases GitHub.
+- L'app fonctionne hors ligne. Seule requête sortante : l'updater vers les releases GitHub. La synchronisation écrit dans un dossier ; c'est iCloud qui l'envoie, déjà chiffré.
 - Pas de télémétrie, d'analytics, de police ou script chargé depuis Internet à l'exécution. Les polices Geist sont embarquées (`@fontsource`, importées dans `main.tsx`).
 - CSP dans `tauri.conf.json` (`csp` pour l'app livrée, `devCsp` pour `pnpm tauri dev`) : `default-src 'self'`, scripts locaux seulement, connexions vers l'IPC Tauri seulement. Toute ressource externe doit d'abord être justifiée ici.
 
@@ -57,6 +57,19 @@ Tout est chiffré au repos ; rien n'est lisible sans le mot de passe de l'app, l
 - Sauvegardes externes (`external_backup.rs`) dans un dossier choisi par l'utilisatrice : `Tracink-sauvegardes/<AAAA-MM-JJ-HHMMSS>/` avec base, `documents/`, `photos/`, `vault.json` et `manifest.json`. Écrites sous un nom `.partial` puis renommées. Une par jour au plus (au déverrouillage et toutes les 30 min), au verrouillage si la dernière a plus d'une heure, et à la fermeture si le contenu a changé (empreinte Blake2b du contenu, les octets chiffrés changeant à chaque copie). 30 gardées.
 - Restaurer : la sauvegarde est vérifiée en entier (clé, intégrité, chaque document) avant de toucher aux données. Les données remplacées sont déplacées dans `avant-restauration-<horodatage>/`, jamais supprimées. Une sauvegarde d'une version plus récente de l'app est refusée.
 - Une sauvegarde ne contient rien en clair. Ne jamais ajouter de fichier en clair dans une sauvegarde.
+
+## Synchronisation entre Macs
+
+`sync.rs`, pour une même personne sur plusieurs Macs, l'un après l'autre. Dossier `Tracink-synchro/` dans iCloud Drive : `versions/<id>/` (base, `vault.json`, `manifest.json`) et `fichiers/<empreinte>` (documents et photos chiffrés). Le manifeste est en clair : aucun nom ni donnée client, seulement nom du Mac, dates, nombres, empreintes et chemins techniques.
+
+- Jamais de fusion. Une version connaît ses ancêtres (`ancestors`) ; `generation` ordonne sans dépendre des horloges. Version reçue qui descend de la nôtre et rien de changé ici → chargée au déverrouillage. Sinon → conflit, l'utilisatrice choisit.
+- Rien ne se perd : la version non gardée devient une sauvegarde ordinaire dans `versions-ecartees/`, restaurable depuis Paramètres. Un échec après l'échange remet les données d'avant.
+- Une version n'est chargée que si tous ses fichiers sont arrivés (taille, empreinte), si la base est intègre et si chaque document se déchiffre.
+- « Changé » = empreinte du contenu ou de `vault.json`. Les événements du journal propres à un Mac (`LOCAL_EVENTS`) ne comptent pas. Un nouvel événement de ce genre s'ajoute à cette liste, sinon il crée des conflits.
+- Une migration seule ne compte pas comme un changement (`unchanged_before_migration`). Une version venue d'une app plus récente est refusée jusqu'à la mise à jour.
+- Réinitialiser un Mac arrête d'abord sa synchronisation : une base vide ne doit jamais partir vers l'autre.
+- Changer de clé (rotation) : l'autre Mac demande le nouveau mot de passe. Les anciennes versions du dossier gardent l'ancienne clé jusqu'à leur remplacement (10 gardées).
+- `settings.json` (atelier, dossier de sauvegarde, Touch ID) reste propre à chaque Mac.
 
 ## Secrets
 

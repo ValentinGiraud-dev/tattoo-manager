@@ -32,10 +32,10 @@ cd src-tauri && cargo test       # tests Rust (règles métier, sauvegardes)
 cd src-tauri && cargo fmt --check
 cd src-tauri && cargo clippy --all-targets -- -D warnings
 pnpm dist:mac                    # build universel macOS, sans publier
-pnpm run release                 # version, build universel, release GitHub (voir skill tracink-release)
+pnpm run release                 # version, build local, commit, push et release GitHub (voir skill tracink-release)
 ```
 
-Données de l'app en local : `~/Library/Application Support/com.tracink.app/` (`database.sqlite` chiffrée SQLCipher, `vault.json`, `backups/`, `photos/`, `documents/` chiffrés, `settings.json`). Ne jamais travailler sur la base réelle de la tatoueuse : copie-la d'abord. Pour l'ouvrir hors de l'app, il faut la clé maître (voir `security-privacy.mdc`).
+Données de l'app en local : `~/Library/Application Support/com.tracink.app/` (`database.sqlite` chiffrée SQLCipher, `vault.json`, `backups/`, `photos/`, `documents/` chiffrés, `settings.json`, `sync.json` si la synchronisation est active). Ne jamais travailler sur la base réelle de la tatoueuse : copie-la d'abord. Pour l'ouvrir hors de l'app, il faut la clé maître (voir `security-privacy.mdc`).
 
 ## Architecture en une ligne
 
@@ -47,13 +47,13 @@ Toute règle métier vit dans `src-tauri/src/services/`. React affiche, collecte
 
 Chaque écriture en base est journalisée par des déclencheurs SQLite (`audit_log`, migration 012, `services/audit.rs`). Une nouvelle table ou colonne métier doit être ajoutée aux déclencheurs (voir `rust-backend.mdc`).
 
-La base est fermée tant que l'app est verrouillée : les commandes la demandent à l'état `Db` (`db.pool()?`). Côté React, `SecurityGate` (`src/features/security/`) ne monte l'app qu'après le premier déverrouillage. Chiffrement, Touch ID et sauvegardes : `security-privacy.mdc`.
+La base est fermée tant que l'app est verrouillée : les commandes la demandent à l'état `Db` (`db.pool()?`). Côté React, `SecurityGate` (`src/features/security/`) ne monte l'app qu'après le premier déverrouillage. Chiffrement, Touch ID, sauvegardes et synchronisation entre Macs : `security-privacy.mdc`.
 
 ## Définition de « terminé »
 
 Une tâche n'est finie que si :
 
-1. `pnpm check`, `cargo test`, `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` passent. La CI (`.github/workflows/ci.yml`) lance les mêmes commandes.
+1. `pnpm check`, `cargo test`, `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` passent. La CI (`.github/workflows/ci.yml`) lance les mêmes commandes sous Linux.
 2. Chaque nouvelle règle métier a un test Rust (cas nominal + cas refusé).
 3. L'écran gère les états chargement, vide, erreur et succès (voir `ux-ui.mdc`) ; une écriture réussie affiche un toast (`toast.success`, `src/stores/toast-store.ts`).
    Un parcours d'écran nouveau ou modifié a son test Playwright dans `e2e/` (faux backend : `e2e/fake-backend.ts`).
@@ -92,5 +92,6 @@ Les PDF de l'atelier (`src-tauri/assets/forms/`) sont pré-remplis par superposi
 
 Ces écarts existent dans le code actuel. Ne pas les copier ; les corriger quand on travaille dans la zone.
 
-- Code Touch ID et Trousseau (`security/biometry.rs`, `macos/touch_id.m`) compilé seulement sur macOS : seul le job CI `macos` le vérifie.
+- Code Touch ID et Trousseau (`security/biometry.rs`, `macos/touch_id.m`) compilé seulement sur macOS : vérifié par `pnpm run release` (sur un Mac) et par le job CI `macos`, à lancer à la main.
+- Synchronisation (`sync.rs`) : la détection des fichiers restés dans iCloud (`is_dataless`, `brctl`) ne s'exécute que sur macOS et n'est pas couverte par les tests.
 - Les tests d'écran (Playwright) utilisent un faux backend : ils ne vérifient pas les appels Rust réels. Ceux-ci sont couverts par `cargo test`.

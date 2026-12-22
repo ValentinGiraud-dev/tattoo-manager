@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { ConfirmProvider } from "./components/confirm-dialog";
 import { SecurityGate } from "./features/security/security-gate";
+import { SyncGate } from "./features/sync/sync-gate";
 // Polices embarquées dans l'app : aucune requête réseau au lancement.
 import "@fontsource/geist-sans/latin-400.css";
 import "@fontsource/geist-sans/latin-500.css";
@@ -20,7 +21,9 @@ ReactDOM.createRoot(root).render(
     {/* Dialogues des écrans de sécurité (restauration). L'app a le sien, masqué avec elle. */}
     <ConfirmProvider>
       <SecurityGate>
-        <App />
+        <SyncGate>
+          <App />
+        </SyncGate>
       </SecurityGate>
     </ConfirmProvider>
   </React.StrictMode>,

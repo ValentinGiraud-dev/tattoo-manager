@@ -402,7 +402,7 @@ pub async fn applied_migrations(pool: &SqlitePool) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-async fn has_pending_migrations(pool: &SqlitePool) -> bool {
+pub async fn has_pending_migrations(pool: &SqlitePool) -> bool {
     let applied = applied_migrations(pool).await;
     sqlx::migrate!("./migrations")
         .iter()

@@ -30,6 +30,12 @@ pub mod event {
     /// déclencherait une autre le lendemain, sans aucun changement réel.
     pub const BACKUP_CREATED: &str = "BACKUP_CREATED";
     pub const BACKUP_RESTORED: &str = "BACKUP_RESTORED";
+    /// Synchronisation entre Macs : dossier choisi ou arrêté sur ce Mac.
+    pub const SYNC_FOLDER_CHANGED: &str = "SYNC_FOLDER_CHANGED";
+    /// Version d'un autre Mac chargée sur celui-ci.
+    pub const SYNC_LOADED: &str = "SYNC_LOADED";
+    /// Conflit résolu en gardant les données de ce Mac.
+    pub const SYNC_KEPT_LOCAL: &str = "SYNC_KEPT_LOCAL";
     pub const CSV_EXPORTED: &str = "CSV_EXPORTED";
     pub const KEY_ROTATED: &str = "KEY_ROTATED";
     /// Base locale remplacée par une base vide. Aucun nom dans le détail.

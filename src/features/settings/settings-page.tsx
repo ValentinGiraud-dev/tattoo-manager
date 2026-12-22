@@ -7,6 +7,7 @@ import { useSettingsStore, type AppSettings } from "../../stores/settings-store"
 import { useUIStore } from "../../stores/ui-store";
 import { BackupSection } from "./backup-section";
 import { DangerZone } from "./danger-zone";
+import { SyncSection } from "../sync/sync-section";
 import { SecuritySection } from "./security-section";
 import { toast } from "../../stores/toast-store";
 
@@ -118,6 +119,7 @@ export default function SettingsPage() {
         <StudioForm settings={settings} />
       )}
       {securityStatus && <SecuritySection status={securityStatus} />}
+      <SyncSection />
       <BackupSection />
       {paths && (
         <section className={`${cardClass} flex flex-col gap-2 p-4`}>

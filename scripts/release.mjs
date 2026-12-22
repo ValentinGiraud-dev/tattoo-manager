@@ -8,11 +8,13 @@
  *   options : --skip-check (sans pnpm check ni les vérifications Rust),
  *             --allow-dirty, --draft (release brouillon),
  *             --publish-only (republie les fichiers déjà construits de la version
- *             actuelle, sans rebuild : après une publication qui a échoué)
+ *             actuelle, sans rebuild : après une publication qui a échoué),
+ *             --no-push (ne commite, ne pousse et ne publie rien : build seul)
  *
  * Étapes : vérifications → même numéro dans package.json, tauri.conf.json et
  * Cargo.toml → build universel signé (pnpm dist:mac) → latest.json →
- * release GitHub. Rien n'est commité ni poussé.
+ * commit « Release vX.Y.Z » poussé → release GitHub, dont le tag est posé sur ce
+ * commit. Tout se construit sur ce Mac : aucune minute GitHub Actions.
  *
  * Clé privée : TAURI_SIGNING_PRIVATE_KEY (contenu ou chemin), sinon
  * ~/.tauri/tracink.key. Mot de passe : TAURI_SIGNING_PRIVATE_KEY_PASSWORD,
@@ -79,7 +81,7 @@ function succeed(command, commandArgs, options) {
 
 if (flag("help")) {
   console.log(
-    `pnpm run release [patch|minor|major|x.y.z] [--skip-check] [--allow-dirty] [--draft] [--publish-only]`,
+    `pnpm run release [patch|minor|major|x.y.z] [--skip-check] [--allow-dirty] [--draft] [--publish-only] [--no-push]`,
   );
   process.exit(0);
 }
@@ -99,6 +101,23 @@ if (succeed("gh", ["repo", "view", repo, "--json", "name"]) === null) {
 }
 
 const publishOnly = flag("publish-only");
+const noPush = flag("no-push");
+if (publishOnly && noPush) fail("--publish-only et --no-push se contredisent.");
+
+const git = (...gitArgs) => (succeed("git", gitArgs) ?? "").trim();
+const branch = git("branch", "--show-current");
+if (!noPush) {
+  // Vérifié avant le build, qui est long : un push refusé après coup le gâcherait.
+  if (!branch) fail("Aucune branche courante : reviens sur la branche à publier.");
+  if (succeed("git", ["fetch", "origin", branch]) === null) {
+    fail(`Impossible de lire la branche ${branch} sur GitHub.`);
+  }
+  if (git("rev-list", "--count", "HEAD..FETCH_HEAD") !== "0") {
+    fail(
+      `GitHub a des commits que tu n'as pas : git pull --rebase origin ${branch}, puis relance.`,
+    );
+  }
+}
 
 function signingKey() {
   const raw = process.env.TAURI_SIGNING_PRIVATE_KEY?.trim();
@@ -329,6 +348,28 @@ if (publishOnly) {
   writeFileSync(join(OUT, "notes.md"), `${notes}\n`);
 }
 
+if (noPush) {
+  console.log(`\n✓ Tracink ${version} construite, rien n'est publié. Fichiers : ${OUT}`);
+  console.log("  Le nouveau numéro de version est dans tes fichiers, pas encore commité.");
+  process.exit(0);
+}
+
+if (!publishOnly) {
+  step(`commit Release ${tag}`);
+  const files = [PKG, CARGO, CARGO_LOCK, CONF];
+  if (run("git", ["commit", "-m", `Release ${tag}`, "--", ...files]).status !== 0) {
+    fail(
+      `Le build est prêt mais le commit a échoué. Commite la version, puis : pnpm run release --publish-only`,
+    );
+  }
+}
+step(`git push origin ${branch}`);
+if (run("git", ["push", "origin", `HEAD:refs/heads/${branch}`]).status !== 0) {
+  fail(
+    "Le build est prêt mais le push a échoué. Corrige, puis : pnpm run release --publish-only (sans rebuild).",
+  );
+}
+
 if (existing !== null) {
   step(`remplacement du brouillon ${tag}`);
   if (
@@ -350,6 +391,8 @@ const createArgs = [
   repo,
   "--title",
   `Tracink ${version}`,
+  "--target",
+  git("rev-parse", "HEAD"),
   "--notes-file",
   join(OUT, "notes.md"),
 ];
@@ -366,16 +409,12 @@ if (run("gh", createArgs).status !== 0) {
   );
 }
 
+// GitHub a posé le tag : on le récupère, on n'en crée pas un second.
+if (!flag("draft")) succeed("git", ["fetch", "origin", "tag", tag, "--no-tags"]);
+
 console.log(`
 ✓ Tracink ${version} publiée${flag("draft") ? " (brouillon : publie-la sur GitHub pour qu'elle soit proposée)" : ""}.
-  Les Tracink installées la proposeront au prochain lancement (ou Paramètres → Vérifier les mises à jour).
-
-Il reste à commiter la version. Ne crée pas le tag ${tag} : GitHub l'a déjà posé
-sur le commit qui vient d'être construit. Un second tag local, sur le commit
-« Release », diverge et bloque le prochain pull.
-  git add package.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
-  git commit -m "Release v${version}" && git push
-  git fetch origin tag ${tag}
+  Les Tracink installées la proposeront au prochain lancement.
 `);
 
 /** Lit une ligne sans l'afficher (mot de passe). */

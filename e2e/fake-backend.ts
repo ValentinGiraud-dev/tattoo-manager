@@ -10,6 +10,8 @@ export type Scenario = {
   rotationPending?: boolean;
   /** Touch ID proposé dans les réglages et pour la réinitialisation. */
   touchId?: boolean;
+  /** État de la synchronisation à l'ouverture. Absent : arrêtée. */
+  sync?: "NEWER" | "CONFLICT" | "PENDING" | "ROTATED";
 };
 
 export function installFakeBackend(scenario: Scenario) {
@@ -170,6 +172,33 @@ export function installFakeBackend(scenario: Scenario) {
     lastFingerprint: null,
     lastError: null,
   };
+
+  const ICLOUD = "/Users/nadia/Library/Mobile Documents/com~apple~CloudDocs";
+  const syncDone = sessionStorage.getItem("test:sync-done") === "1";
+  const syncState = scenario.sync === "ROTATED" ? "NEWER" : scenario.sync;
+  const sync = {
+    state: (syncState && !syncDone ? syncState : scenario.sync ? "UP_TO_DATE" : "OFF") as string,
+    folder: scenario.sync ? ICLOUD : (null as string | null),
+    icloudFolder: ICLOUD,
+    deviceName: "Mac de la maison",
+    lastSyncAt: null as string | null,
+    error: null,
+    incoming:
+      scenario.sync && !syncDone
+        ? [
+            {
+              id: "v2",
+              deviceName: "Mac de l’atelier",
+              createdAt: "2026-10-15T08:00:00+02:00",
+              documents: 3,
+              changes: 4,
+            },
+          ]
+        : [],
+    localChanges: scenario.sync === "CONFLICT" && !syncDone ? 2 : null,
+    setAsideFolder: null as string | null,
+  };
+  (window as unknown as Record<string, unknown>).__sync = sync;
 
   const fail = (message: string) => Promise.reject(message);
 
@@ -572,6 +601,36 @@ export function installFakeBackend(scenario: Scenario) {
       backups: "/données/backups",
       settings: "/données/settings.json",
     }),
+    get_sync_status: () => ({ ...sync }),
+    run_sync: () => ({ ...sync }),
+    set_sync_folder: ({ folder }) => {
+      sync.folder = folder as string | null;
+      sync.state = folder ? "UP_TO_DATE" : "OFF";
+      return { ...sync };
+    },
+    load_sync_version: ({ password }) => {
+      if (scenario.sync === "ROTATED" && password !== "nouveau secret") {
+        if (password) return fail("Mot de passe incorrect. C'est celui utilisé sur l'autre Mac.");
+        return { result: "PASSWORD_REQUIRED", secretsChanged: true };
+      }
+      sessionStorage.setItem("test:sync-done", "1");
+      return { result: "LOADED", secretsChanged: scenario.sync === "ROTATED" };
+    },
+    keep_local_version: () => {
+      Object.assign(sync, {
+        state: "UP_TO_DATE",
+        incoming: [],
+        localChanges: null,
+        setAsideFolder: "/données/versions-ecartees",
+      });
+      return { ...sync };
+    },
+    join_sync: ({ password }) => {
+      if (password !== PASSWORD) {
+        return fail("Mot de passe incorrect. C'est celui utilisé sur l'autre Mac.");
+      }
+      return { ...status, state: "UNLOCKED" };
+    },
     get_backup_settings: () => backup,
     run_backup_if_due: () => ({ result: "SKIPPED", settings: backup }),
     get_dashboard: () => ({

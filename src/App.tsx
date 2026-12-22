@@ -9,9 +9,11 @@ import PlanningPage from "./features/planning/planning-page";
 import ProductsPage from "./features/products/products-page";
 import ReportsPage from "./features/reports/reports-page";
 import JournalPage from "./features/journal/journal-page";
+import { SyncNotice } from "./features/sync/sync-notice";
 import SessionsPage from "./features/sessions/sessions-page";
 import SettingsPage from "./features/settings/settings-page";
 import { DATA_RESET_NOTICE } from "./stores/security-store";
+import { SYNC_LOADED_NOTICE } from "./stores/sync-store";
 import { useSettingsStore } from "./stores/settings-store";
 import { toast } from "./stores/toast-store";
 import { useUIStore } from "./stores/ui-store";
@@ -36,11 +38,26 @@ function App() {
     toast.success("Données réinitialisées");
   }, []);
 
+  useEffect(() => {
+    try {
+      const notice = sessionStorage.getItem(SYNC_LOADED_NOTICE);
+      if (!notice) return;
+      sessionStorage.removeItem(SYNC_LOADED_NOTICE);
+      toast.success("Données de l’autre Mac chargées");
+      if (notice === "secrets") {
+        toast.info("Le mot de passe ou la clé de secours a changé sur l’autre Mac");
+      }
+    } catch {
+      // Pas de message : les données sont chargées quand même.
+    }
+  }, []);
+
   // Fournisseur propre à l'app : ses dialogues restent masqués avec elle quand l'app est verrouillée.
   return (
     <ConfirmProvider>
       <AppShell>
         <UpdateNotice />
+        <SyncNotice />
         {error && (
           <div className="border-b border-line bg-surface px-8 py-3 text-[13px] text-danger">
             {error}
